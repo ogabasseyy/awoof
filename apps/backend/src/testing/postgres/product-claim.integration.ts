@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { jwtService } from '../../services/auth/jwt.service.js';
@@ -897,6 +898,15 @@ test('cross-industry preview binds enrolment and references without touching inv
             const scans = await Promise.all([1, 2].map(() => post('scan', vendor, { vendorId: f.vendor, code: shown.code })));
             assert.equal(scans.filter(item => item.applied).length, 1);
             await post('disable', vendor, { vendorId: f.vendor, offerId: configured.id });
+            await client.query('UPDATE preview_benefits SET presentation_until=clock_timestamp() WHERE reference=$1', [ticket.reference]);
+            const cleanup = await promisify(execFile)(process.execPath, [
+                ...(import.meta.url.endsWith('.ts') ? ['--import', 'tsx'] : []),
+                fileURLToPath(new URL('../../scripts/cleanup-benefit-authorizations.' + (import.meta.url.endsWith('.ts') ? 'ts' : 'js'), import.meta.url)),
+            ]);
+            assert.match(cleanup.stdout, /benefit authorization cleanup complete/);
+            const stored = (await client.query('SELECT state,presentation_hash,presentation_until FROM preview_benefits WHERE reference=$1',
+                [ticket.reference])).rows[0];
+            assert.deepEqual(stored, { state: 'redeemed', presentation_hash: null, presentation_until: null });
             if (process.env.AWOOF_TEST_BENEFIT_BROWSER === '1') {
                 const web = join(process.cwd(), '../web');
                 await promisify(execFile)(join(web, 'node_modules/.bin/playwright'),

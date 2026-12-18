@@ -143,3 +143,16 @@ passes the §6 canaries. Never restore stale verification state, never
 downgrade to an email-eligible build, and never deploy an old
 email-eligible build as a rollback. Account login, recovery, owner
 unlink, and valid independent enrollment stay operational throughout.
+
+## Merchant release evidence and scheduled cleanup
+
+Prepared for PRs 88 and 89. Local checks do not change the NOT RUN entries above.
+
+1. Confirm the intended release SHA, migrations through 091, the runtime service account, and the current backup and restore procedure. Keep the development preview unavailable in production. A missing payment verification or a missing enrolment source blocks live value.
+2. From the deployed checkout, under the deployment account with Docker access, run `sh scripts/scheduler/merchant-cleanup.sh run`, then `sh scripts/scheduler/merchant-cleanup.sh check`. The run executes real cleanup. Use a disposable database for rehearsals. Record only UTC time, release, exit status and aggregate counts.
+3. Use [the cron template](../../scripts/scheduler/merchant-cleanup.cron) with the actual checkout path, flock and timeout. The two-minute task restores stock on expired unpaid reservations. It also runs the existing seven-day unused authorization and claim-session cleanup and erases expired voucher presentation digests. This does not delete merchant report history or authorize a new retention period.
+4. Run the independent freshness check at least every five minutes and route failures to a monitored operator. Verify alert receipt with AWOOF_JOB_DIR pointing to an empty test directory, never by interrupting production. Missing, failed or ten-minute-old evidence must stop new checkout activation. A callback timeout is not proof that a payment failed.
+5. Reconcile checkout ID, benefit deadline, provider reference, amount, currency, payment mode, metadata and final Awoof status in an isolated Paystack test merchant. Compare lost responses, partial and full reversals and duplicate events. If payment arrives late, withhold fulfilment and resolve the actual charge before retrying. Record a provider test ID privately. Never include secrets or student records in the PR.
+6. Retain the explicit merchant owner and backup operator, legal approval references, device and browser evidence, institutional approval, deployment SHA, successful scheduled run, alert receipt, rollback drill and provider results with the release decision. An unknown field remains a blocker. Production activation is a separate decision.
+
+The development-only benefit ledger is disposable. It must not be used with real accounts. Before live rollout define retention by record class, hold and release procedures for disputes, and recovery-time deletion controls. For the proposed disclosure and legal review scope see [the benefit plan](../multi-industry-benefits.md).

@@ -45,6 +45,9 @@ async function main(): Promise<void> {
             const restored = await restoreExpiredBenefitReservations(client, { expiredBefore: new Date() });
             const deleted = await deleteExpiredUnusedBenefitAuthorizations(client, { expiredBefore });
             const sessions = await tombstoneExpiredClaimSessions(client, { expiredBefore });
+            // Presentation expires independently of the voucher and its audit record.
+            await client.query(`UPDATE preview_benefits SET presentation_hash=NULL, presentation_until=NULL
+                WHERE presentation_until <= clock_timestamp()`);
             process.stdout.write(`benefit authorization cleanup complete: restored=${restored} deleted=${deleted} sessions=${sessions}\n`);
         } finally {
             client.release();
