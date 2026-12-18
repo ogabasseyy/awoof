@@ -76,7 +76,14 @@ test('merchant verification selects only authenticated vendor credentials and va
         assert.deepEqual(await verifyMerchantPaystackPayment(vendor, 'ref/test'), {
             verified: true, amountKobo: 8000, currency: 'NGN', metadata: {},
         });
+        transaction = { ...transaction, amount: 81219, requested_amount: 80000, fees: 1219 };
+        assert.equal((await verifyMerchantPaystackPayment(vendor, 'ref/test')).amountKobo, 80000);
+        transaction = { ...transaction, amount: 80000, requested_amount: 80000, fees: 1200 };
+        assert.equal((await verifyMerchantPaystackPayment(vendor, 'ref/test')).amountKobo, 80000);
         for (const invalid of [
+            { requested_amount: 8001, fees: 1 }, { requested_amount: 7999, fees: 2 },
+            { requested_amount: 7999 }, { requested_amount: 7999, fees: '1' },
+            { requested_amount: 0, fees: 8000 }, { requested_amount: '8000' },
             { status: 'pending' }, { status: 'failed' }, { reference: undefined }, { reference: 'wrong-reference' }, { currency: 'USD' },
             { amount: 80.5 }, { amount: '8000' }, { amount: 0 },
             { amount: Number.MAX_SAFE_INTEGER + 1 }, { metadata: null }, { metadata: [] },

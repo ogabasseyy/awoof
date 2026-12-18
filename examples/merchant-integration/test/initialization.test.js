@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { createMerchant } from '../server.js';
 async function freePort() { const server = createServer(); await new Promise(r => server.listen(0, '127.0.0.1', r)); const port = server.address().port; await new Promise(r => server.close(r)); return port; }
 test('independent merchant initialization and cookie-bound return verify test domain and exact binding', async () => {
-  const port = await freePort(); const origin = `https://127.0.0.1:${port}`; let checkoutId; let reference; let initializes = 0; let reports = 0; let domain = 'live';
+  const port = await freePort(); const origin = `https://127.0.0.1:${port}`; let checkoutId; let reference; let initializes = 0; let reports = 0; let domain = 'live'; let amounts = { amount: 80000 };
   const metadata = { awoofVendorId: 'vendor', awoofProductId: 'product', awoofBenefitAuthorizationId: 'benefit' };
   const app = createMerchant({ origin, apiOrigin: 'https://api.test', webOrigin: 'https://awoof.test', privateKey: 'awoof_test', productId: 'product', vendorId: 'vendor', amountKobo: 80000, paymentGateway: 'paystack_merchant', paystackSecret: 'sk_test_fixture', dbPath: ':memory:', fetchImpl: async (url, init) => {
     if (url.endsWith('/transaction/initialize')) {
@@ -14,7 +14,7 @@ test('independent merchant initialization and cookie-bound return verify test do
       assert.equal(init.headers.Authorization, 'Bearer sk_test_fixture');
       return Response.json({ status: true, data: { authorization_url: 'https://checkout.paystack.com/test-payment', reference } });
     }
-    if (url.includes('/transaction/verify/')) return Response.json({ status: true, data: { status: 'success', domain, reference, currency: 'NGN', amount: 80000, metadata } });
+    if (url.includes('/transaction/verify/')) return Response.json({ status: true, data: { status: 'success', domain, reference, currency: 'NGN', ...amounts, metadata } });
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; assert.equal(body.email, undefined); return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
     if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
@@ -38,6 +38,16 @@ test('independent merchant initialization and cookie-bound return verify test do
     assert.equal((await request('/payments/paystack-return?reference=another', { headers: { Cookie: cookie } })).status, 400);
     assert.equal((await request(`/payments/paystack-return?reference=${reference}`, { headers: { Cookie: cookie } })).status, 400); assert.equal(reports, 0);
     domain = 'test';
+    for (amounts of [
+      { amount: 79999, requested_amount: 80000, fees: 1 },
+      { amount: 81219, requested_amount: 80000, fees: 1218 },
+      { amount: 81219, fees: 1219 },
+      { amount: 80000, requested_amount: 79999, fees: 1 },
+    ]) {
+      assert.equal((await request(`/payments/paystack-return?reference=${reference}`, { headers: { Cookie: cookie } })).status, 400);
+      assert.equal(reports, 0);
+    }
+    amounts = { amount: 81219, requested_amount: 80000, fees: 1219 };
     assert.equal((await request(`/payments/paystack-return?reference=${reference}&trxref=${reference}`, { headers: { Cookie: cookie } })).status, 303); assert.equal(reports, 1);
     await request(`/payments/paystack-return?reference=${reference}`, { headers: { Cookie: cookie } }); assert.equal(reports, 1);
     assert.equal(app.store.get(checkoutId).state, 'reported');

@@ -67,7 +67,12 @@ export function createMerchant({ origin, apiOrigin, webOrigin, privateKey, produ
     catch { throw fail('Paystack verification response invalid', response.ok ? 503 : 400); }
     const payment = body?.data;
     const expected = merchantPaystackMetadata({ vendorId, productId: row.productId, benefitAuthorizationId: row.receipt.benefitAuthorizationId });
-    if (!response.ok || body.status !== true || payment?.status !== 'success' || payment.reference !== reference || payment.amount !== row.amountKobo || payment.currency !== 'NGN' || payment.domain !== 'test' || !Object.entries(expected).every(([key, value]) => payment.metadata?.[key] === value)) throw fail('Payment verification or checkout binding mismatch', 400);
+    // Match the original quote even if Paystack added the fee at checkout.
+    const requested = payment?.requested_amount === undefined ? payment?.amount : payment.requested_amount;
+    const matchesQuote = requested === row.amountKobo && Number.isSafeInteger(payment?.amount)
+      && (payment.amount === requested || (Number.isSafeInteger(payment.fees)
+        && payment.fees > 0 && payment.amount - requested === payment.fees));
+    if (!response.ok || body.status !== true || payment?.status !== 'success' || payment.reference !== reference || !matchesQuote || payment.currency !== 'NGN' || payment.domain !== 'test' || !Object.entries(expected).every(([key, value]) => payment.metadata?.[key] === value)) throw fail('Payment verification or checkout binding mismatch', 400);
   }
   async function reconcileInitialization(current) {
     // Paystack returns the authorization URL only from initialization, never

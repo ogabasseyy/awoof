@@ -113,3 +113,7 @@ After confirming payment, the reference stores its payment reference before call
 ## Prospective provider adapters
 
 The SDK exports separate capability contracts and default-unconfigured adapters for enrollment, offers, redemption, authenticated payment events, Google entitlements and Verve cashback. There is no universal cashback, offer-import or Google entitlement implementation. A Google login is account control; accepting a Verve card is payment support. Neither is enrollment authority or authorization to issue a funded reward. Install an adapter only after the actual provider/API access, merchant approval, evidence rules and funding/settlement/reversal contracts exist.
+
+### Customer-paid Paystack fees
+
+Report the authorised product price in kobo. If the verified charge includes an additional customer fee, the verified `requested_amount` must equal the quote and `amount - requested_amount` must equal the positive integer `fees` in kobo. For example, a quote of 80000 with a charge of 81219 requires a fee of 1219. If the merchant bears the fee, the charged amount equals the quote. Never subtract a fee from an otherwise matching charge. A partial payment or unexplained difference requires reconciliation. Do not start a second charge. Confirm how any customer fee is displayed and handled on refunds before launch.
