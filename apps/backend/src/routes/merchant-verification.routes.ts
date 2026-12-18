@@ -1,3 +1,5 @@
+import { benefitPreview } from './benefit-preview.js';
+import { benefitCommand, runBenefit } from '../services/verification/industry-benefit.service.js';
 import { Router } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
@@ -407,6 +409,15 @@ export function createMerchantVerificationRouter(deps: MerchantVerificationRoute
         if (req.body?.productId !== undefined) return next(new BadRequestError('Product binding is unavailable in the hosted pilot'));
         return issueAssertion(req, _res, next);
     });
+    // Deliberately excluded from the production merchant API and retail archive.
+    if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test') {
+        router.post('/preview/benefits', asyncHandler(async (req, res) => {
+            res.set('Cache-Control', 'no-store');
+            const data = await runBenefit(pool(), merchantKeyFrom(req), benefitCommand.parse(req.body));
+            res.json({ success: true, data });
+        }));
+        router.use('/preview', benefitPreview(pool));
+    }
     router.post('/exchange', asyncHandler(async (req,res) => {
         const data = await exchangeAssertion(merchantKeyFrom(req), exchange.parse(req.body));
         res.json({ success:true, data });

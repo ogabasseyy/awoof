@@ -96,6 +96,13 @@ jobs:
         working-directory: apps/web
         run: npx playwright install --with-deps chrome
 
+      - name: Test benefit SDK and merchant cleanup monitoring
+        run: node --test packages/benefits-sdk/index.test.mjs scripts/scheduler/merchant-cleanup.test.mjs
+
+      - name: Test connected benefit preview with disposable PostgreSQL and Chrome
+        working-directory: apps/backend
+        run: POSTGRES_BIN_DIR="$(pg_config --bindir)" node scripts/test-postgres.mjs --benefit-browser
+
       - name: Test browser flows
         working-directory: apps/web
         run: npm run test:browser

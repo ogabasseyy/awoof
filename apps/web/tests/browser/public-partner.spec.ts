@@ -30,6 +30,16 @@ test('partner university anchor resolves to the universities section', async ({ 
   await expect(page.locator('main #universities')).toBeVisible();
 });
 
+test('industry preview explains merchant duties and sandbox boundaries', async ({ page }) => {
+  await installSyntheticApi(page);
+  await page.goto('/developers#industry-benefits');
+  const section = page.getByRole('region', { name: 'Benefits beyond retail' });
+  await expect(section).toBeVisible();
+  await expect(section).toContainText('Synthetic tests only');
+  await expect(section).toContainText('₦132,000');
+  await expect(section).toContainText('does not confirm payment');
+});
+
 test('developers page documents real routes with synthetic examples', async ({ page }) => {
   await installSyntheticApi(page);
   await page.goto('/developers');
