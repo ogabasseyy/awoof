@@ -4,7 +4,7 @@ import { BadRequestError, ConflictError, ForbiddenError, UnauthorizedError } fro
 import { authenticateReportingKey } from '../auth/reporting-key.service.js';
 import { canonicalWidgetOrigin, prepareMerchantDisclosure } from './eligibility-merchant-context.service.js';
 import { getEffectiveEligibility } from './eligibility-read.service.js';
-import { BENEFIT_CURRENCY, computePricingVersion } from './merchant-benefit.service.js';
+import { BENEFIT_CURRENCY, computePricingVersion, nairaToKobo } from './merchant-benefit.service.js';
 import { timingSafeHashEqual } from './product-claim.service.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -63,6 +63,7 @@ export type MerchantReceipt = {
     purpose: string;
     benefitAuthorizationId?: string;
     benefitValidUntil?: string;
+    quote?: { productId: string; currency: 'NGN'; amountKobo: number };
 };
 
 /**
@@ -185,6 +186,7 @@ export async function exchangeMerchantAssertion(pool: Pool, key: string, input: 
         }
         let benefitAuthorizationId: string | undefined;
         let benefitValidUntil: string | undefined;
+        let quoteSnapshot: MerchantReceipt['quote'];
         if (productId !== null) {
             // Reserve one unit atomically: the row lock serializes
             // concurrent exchanges and the stock predicate fails closed,
@@ -227,7 +229,7 @@ export async function exchangeMerchantAssertion(pool: Pool, key: string, input: 
                 `INSERT INTO merchant_benefit_authorizations
                  (assertion_id,vendor_id,user_id,product_id,evidence_id,processing_grant_id,disclosure_grant_id,
                   list_price_snapshot,student_price_snapshot,currency,pricing_version,expires_at,claim_session_id,stock_reserved)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,LEAST($12::timestamptz,clock_timestamp()+interval '2 minutes'),$13,true)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,LEAST($12::timestamptz,clock_timestamp()+ CASE WHEN $13::uuid IS NULL THEN interval '2 minutes' ELSE interval '15 minutes' END),$13,true)
                  RETURNING id, expires_at`,
                 [assertion.id, assertion.vendor_id, assertion.user_id, productId,
                     eligibility.evidenceId, eligibility.processingGrantId, assertion.disclosure_grant_id,
@@ -235,6 +237,7 @@ export async function exchangeMerchantAssertion(pool: Pool, key: string, input: 
                     computePricingVersion(productId, BENEFIT_CURRENCY, listPrice, studentPrice),
                     eligibility.expiresAt, claimSessionId],
             );
+            quoteSnapshot = { productId, currency: BENEFIT_CURRENCY, amountKobo: nairaToKobo(studentPrice) };
             benefitAuthorizationId = authorization.rows[0]!.id;
             benefitValidUntil = authorization.rows[0]!.expires_at.toISOString();
         }
@@ -247,8 +250,8 @@ export async function exchangeMerchantAssertion(pool: Pool, key: string, input: 
             assuranceMethod: eligibility.method, institutionId: eligibility.universityId,
             verifiedAt: eligibility.verifiedAt.toISOString(), validUntil: eligibility.expiresAt.toISOString(),
             campaignId: assertion.campaign_id, purpose: assertion.purpose,
-            ...(benefitAuthorizationId !== undefined && benefitValidUntil !== undefined
-                ? { benefitAuthorizationId, benefitValidUntil } : {}),
+            ...(benefitAuthorizationId !== undefined && benefitValidUntil !== undefined && quoteSnapshot
+                ? { benefitAuthorizationId, benefitValidUntil, quote: quoteSnapshot } : {}),
         };
         const stored = await tx.query(`INSERT INTO merchant_assertion_receipts (vendor_id,idempotency_key,assertion_id,receipt)
             VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT (vendor_id, idempotency_key) DO NOTHING RETURNING receipt`, [assertion.vendor_id,input.idempotencyKey,assertion.id,JSON.stringify(receipt)]);

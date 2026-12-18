@@ -12,7 +12,7 @@ test('merchant test Paystack signature, verification, durable acceptance and exa
     if (url.startsWith('https://api.paystack.co/')) return Response.json({ status: true, data: { status: 'success', domain: 'test', reference: 'payment', amount: expectedAmount, currency: 'NGN', metadata } });
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session', expiresAt: new Date(Date.now() + 600000).toISOString() } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     reports++; assert.equal(body.paymentGateway, 'paystack_merchant'); assert.equal(body.paymentReference, 'payment'); assert.equal(body.amount, 80000);
     if (reports === 1) { await new Promise(resolve => setTimeout(resolve, 30)); return Response.json({ success: false, error: 'reconciliation' }, { status: 409 }); }
     return Response.json({ success: true, data: { transactionId: 'transaction' } });
@@ -53,7 +53,7 @@ for (const gateway of ['paystack', 'other']) test(`${gateway} server report requ
   const app = createMerchant({ origin, apiOrigin: 'https://api.test', webOrigin: 'https://awoof.test', privateKey: 'awoof_test', productId: 'product', vendorId: 'vendor', amountKobo: 80000, paymentGateway: gateway, reportSecret, dbPath: ':memory:', fetchImpl: async (url, init) => {
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     reports++; assert.equal(body.paymentGateway, gateway); return Response.json({ success: true, data: { transactionId: 'same' } });
   } });
   await new Promise(r => app.server.listen(p, '127.0.0.1', r)); const request = (path, init = {}) => fetch(`http://127.0.0.1:${p}${path}`, { redirect: 'manual', ...init });
@@ -92,7 +92,7 @@ test('merchant verification keeps transient Paystack failures retryable and defi
     }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session', expiresAt: new Date(Date.now() + 600000).toISOString() } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     reports++; return Response.json({ success: true, data: { transactionId: 'transaction' } });
   } });
   await new Promise(r => app.server.listen(p, '127.0.0.1', r));
@@ -125,7 +125,7 @@ test('quota failure keeps the callback binding so only the exact assertion retri
     if (url.endsWith('/exchange')) {
       exchanges++;
       if (exchanges === 1) return Response.json({ success: false, error: 'quota' }, { status: 429 });
-      return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+      return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     }
     return Response.json({ success: true, data: { transactionId: 'same' } });
   } });
@@ -158,7 +158,7 @@ test('authentication failure keeps the callback binding and purpose mismatch nev
       exchanges++;
       if (exchanges === 1) return Response.json({ success: false, error: 'key' }, { status: 401 });
       const purpose = exchanges === 2 ? 'Different consent wording' : '10% student discount';
-      return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, purpose, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+      return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, purpose, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     }
     reports++; return Response.json({ success: true, data: { transactionId: 'same' } });
   } });
@@ -186,7 +186,7 @@ test('server report surfaces unconfirmed settlement as a non-success status', as
   const app = createMerchant({ origin, apiOrigin: 'https://api.test', webOrigin: 'https://awoof.test', privateKey: 'awoof_test', productId: 'product', vendorId: 'vendor', amountKobo: 80000, paymentGateway: 'other', reportSecret, dbPath: ':memory:', fetchImpl: async (url, init) => {
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     return Response.json({ success: false, error: 'key revoked' }, { status: 401 });
   } });
   await new Promise(r => app.server.listen(p, '127.0.0.1', r)); const request = (path, init = {}) => fetch(`http://127.0.0.1:${p}${path}`, { redirect: 'manual', ...init });

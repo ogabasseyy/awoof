@@ -394,6 +394,7 @@ export default function VendorIntegrationPage() {
                                 ) : widgetConfig ? (
                                     <div className="space-y-4">
                                         <div>
+                                            <p className="mb-3 text-sm">Vendor ID <code className="break-all select-all">{widgetConfig.vendorId}</code></p>
                                             <Label className="mb-2 block">Widget API key</Label>
                                             <div className="flex gap-2">
                                                 <Input

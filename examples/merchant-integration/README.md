@@ -12,7 +12,9 @@ From the repository root or extracted merchant-starter root (preserve both `pack
 node --version
 ```
 
-No installation or provider credentials are needed. In terminal one:
+Run `npm --prefix examples/merchant-integration run sandbox` for both local servers with isolated synthetic databases. Open http://127.0.0.1:4100 and follow the numbered steps. Stop both with Ctrl+C. This command uses fixed loopback settings and ignores provider credentials.
+
+Alternatively, run separate processes for restart testing. In terminal one:
 
 ```sh
 AWOOF_SYNTHETIC=1 npm --prefix examples/merchant-integration run simulator
@@ -63,7 +65,7 @@ Set these in your server's secret/environment configuration, never a frontend bu
 | `MERCHANT_DB_PATH` | Optional durable local SQLite path (default `.local/merchant.sqlite` relative to example working directory). Keep the same path across restarts. |
 | `PORT` | Optional loopback server port (default `4100`). |
 
-Then run `npm --prefix examples/merchant-integration start`. The real Awoof hosted page requires real sandbox student login, current institutional enrollment authority and current merchant disclosure. The simulator cannot supply any of these. After returning to the merchant, the receipt must show current enrollment assurance and a product benefit authorization before this example enables payment handling.
+Run `npm --prefix examples/merchant-integration run check-setup` to check the settings offline. This cannot validate credentials, origin approval, matching prices or provider access. Then run `npm --prefix examples/merchant-integration start`. The real Awoof hosted page requires real sandbox student login, current institutional enrollment authority and current merchant disclosure. The simulator cannot supply any of these. After returning to the merchant, the receipt must show current enrollment assurance and a product benefit authorization before this example enables payment handling.
 
 The local merchant's trusted amount is configuration, not a price accepted from a browser. Map products/prices on the merchant backend and keep the amount synchronized with the authorization's Awoof quote. A mismatched, withdrawn or expired quote/evidence causes first reporting to fail and require reconciliation; an exact historic retry is not a new eligibility check or benefit.
 
@@ -102,6 +104,8 @@ For `paystack` or `other`, configure a random server-only `REFERENCE_REPORT_SECR
 
 Claim sessions have stable checkout bindings. **Resume the same claim session** repeats creation with the same durable checkout and cookie nonce. Exchange retries use the persisted idempotency key, and callback assertions are hashed rather than logged or stored as cleartext. A definitive rejected code/binding does not reserve the checkout; an ambiguous timeout/5xx retains the original code hash and exchange key for its exact retry. Each concurrent operation runs separately in a per-checkout queue so conflicting callbacks/payment references cannot borrow a successful operation's response. A different assertion/checkout/nonce cannot replace an already bound claim. Expired sessions need a new unpaid checkout; redeemed IDs must never be reused.
 
+Before charging, compare the receipt's `quote.productId`, `quote.currency` (NGN) and `quote.amountKobo` with the saved checkout. A missing or changed quote blocks payment. Keep historical paid receipts for reconciliation. Hosted checkout holds one stock unit for up to 15 minutes from exchange, capped by enrollment expiry. Direct assertions retain a two-minute benefit window. The student handoff code still lasts at most two minutes.
+
 `receipt.validUntil` describes enrollment evidence expiry. The product authorization's short deadline is the separate `benefitValidUntil`; it is not extended by the evidence TTL. New payment initialization requires a current benefit deadline. For an older backend omitting that field, this sample conservatively caps initialization at two minutes after exchange began locally; it does not infer a guaranteed server deadline. If payment arrives after authorization expiry, keep the order in reconciliation and never obtain a fresh authorization to force settlement.
 
 After confirming payment, the reference stores its payment reference before calling Awoof. If the report times out or fails, the checkout becomes `reconciliation_required` and retains the exact report fields. **Retry the identical report** never recharges, replaces the authorization or changes the amount/payment mode. Inspect merchant and Awoof payment/eligibility state before retrying. A durable `paid_pending_report` record after a crash can use the same `/reconcile` action; background recovery is a merchant deployment responsibility. Exact committed retries return the original report; expired first settlement, consent withdrawal, price changes and provider mismatches may require operational reconciliation instead. Do not grant more stock/value or mint fresh eligibility to make a failed report pass.
@@ -109,3 +113,7 @@ After confirming payment, the reference stores its payment reference before call
 ## Prospective provider adapters
 
 The SDK exports separate capability contracts and default-unconfigured adapters for enrollment, offers, redemption, authenticated payment events, Google entitlements and Verve cashback. There is no universal cashback, offer-import or Google entitlement implementation. A Google login is account control; accepting a Verve card is payment support. Neither is enrollment authority or authorization to issue a funded reward. Install an adapter only after the actual provider/API access, merchant approval, evidence rules and funding/settlement/reversal contracts exist.
+
+### Customer-paid Paystack fees
+
+Report the authorised product price in kobo. If the verified charge includes an additional customer fee, the verified `requested_amount` must equal the quote and `amount - requested_amount` must equal the positive integer `fees` in kobo. For example, a quote of 80000 with a charge of 81219 requires a fee of 1219. If the merchant bears the fee, the charged amount equals the quote. Never subtract a fee from an otherwise matching charge. A partial payment or unexplained difference requires reconciliation. Do not start a second charge. Confirm how any customer fee is displayed and handled on refunds before launch.

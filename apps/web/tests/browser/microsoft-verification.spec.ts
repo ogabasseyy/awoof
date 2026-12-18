@@ -364,9 +364,12 @@ test('callback without the real Secure cookie is rejected before an attempt beco
   await context.clearCookies({ name: '__Host-awoof-microsoft-fixture' });
   const rejected = page.waitForResponse((response) => response.url() === provider.callbackUrl());
   await provider.release();
-  expect((await rejected).status()).toBe(400);
-  await page.goto('/__fixture-storage-tab');
-  const observed = await evidence(page);
+  const response = await rejected;
+  expect(response.status()).toBe(400);
+  expect(response.headers().location).toBeUndefined();
+  // Chrome can still be committing the rejected callback's error page.
+  // Read state from the same context without interrupting that navigation.
+  const observed = await appEvidence(context);
   const attempt = observed.attempts.find((item) => item.attemptId === callbackAttemptId(provider.callbackUrl()));
   expect(attempt).toMatchObject({ ready: false, callbackUsed: false, callbackCookieCalls: 0, finishCalls: 0 });
 });

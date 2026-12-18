@@ -3,5 +3,5 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
-  "scripts": { "start": "node server.js", "simulator": "node simulator.js", "test": "node --test test/*.test.js" }
+  "scripts": { "check-setup": "node setup.js", "sandbox": "node sandbox.js", "start": "node server.js", "simulator": "node simulator.js", "test": "node --test test/*.test.js" }
 }
