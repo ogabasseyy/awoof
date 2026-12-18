@@ -440,6 +440,10 @@ test('authorizations bind the session quote, not a resampled catalog', async () 
             browserNonce: nonce, merchantCheckoutId: checkoutId,
         });
         assert.equal(typeof exchanged.benefitAuthorizationId, 'string');
+        assert.deepEqual(exchanged.quote, { productId: fixture.product, currency: 'NGN', amountKobo: 8000 });
+        const remaining = Date.parse(exchanged.benefitValidUntil!) - Date.now();
+        assert.ok(remaining > 14 * 60000 && remaining <= 15 * 60000);
+        assert.ok(Date.parse(exchanged.benefitValidUntil!) <= Date.parse(exchanged.validUntil));
         const authorization = await client.query(
             'SELECT list_price_snapshot, student_price_snapshot FROM merchant_benefit_authorizations WHERE id = $1',
             [exchanged.benefitAuthorizationId!],

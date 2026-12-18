@@ -358,7 +358,15 @@ export async function verifyMerchantPaystackPayment(
             || !data.metadata || typeof data.metadata !== 'object' || Array.isArray(data.metadata)) {
             return { verified: false, error: 'Merchant payment amount, currency or metadata is invalid' };
         }
-        return { verified: true, amountKobo: data.amount, currency: data.currency, metadata: data.metadata };
+        // Reconcile only a fully explained customer-paid fee. Partial debits
+        // and unexplained differences must never settle the authorised price.
+        const requested = data.requested_amount === undefined ? data.amount : data.requested_amount;
+        if (!Number.isSafeInteger(requested) || requested <= 0
+            || (data.amount !== requested && (!Number.isSafeInteger(data.fees)
+                || data.fees <= 0 || data.amount - requested !== data.fees))) {
+            return { verified: false, error: 'Merchant payment requested amount or fee is invalid' };
+        }
+        return { verified: true, amountKobo: requested, currency: data.currency, metadata: data.metadata };
     } catch (error: unknown) {
         // Provider errors can contain account information; keep the public error generic.
         // An outage is retryable: report 503 so merchants retry instead of

@@ -25,6 +25,56 @@ export default function DevelopersPage() {
           All values below are synthetic samples shaped like the real schemas.
           Never paste real keys or codes into docs, chats, or tickets.
         </p>
+        <section aria-labelledby="quickstart">
+          <h2 id="quickstart" className="text-2xl font-extrabold tracking-tight">Test a student checkout</h2>
+          <ol className="mt-3 list-decimal space-y-2 pl-5 leading-relaxed text-slate-700">
+            <li>Download and extract the starter below. Use Node 24. No account or payment keys are needed for the local demo.</li>
+            <li>Run the sandbox command and open <code>http://127.0.0.1:4100</code>. Start a checkout, choose eligible and simulate payment. Repeat with ineligible and expired students.</li>
+            <li>For a connected test, arrange an approved test merchant, offer, checkout origin and enrollment fixture with Awoof. Follow the hosted checkout guide below. The optional widget is a separate pilot.</li>
+          </ol>
+        </section>
+        <nav aria-label="Guide sections" className="flex flex-wrap gap-x-5 gap-y-3 text-sm font-semibold text-[#3858bb]">
+          {developerGuideSections.map((section) => <Link key={section.id} href={`#${section.id}`} className="min-h-[44px] inline-flex items-center underline">{section.title}</Link>)}
+          <Link href="#connections" className="min-h-[44px] inline-flex items-center underline">Partner connection options</Link>
+        </nav>
+        <section aria-labelledby="downloads">
+          <h2 id="downloads" className="text-2xl font-extrabold tracking-tight text-slate-900">Merchant starter and API reference</h2>
+          <p className="mt-3 leading-relaxed text-slate-600">Download the source starter, extract it and follow examples/merchant-integration/README.md. It includes the SDK, a merchant backend and disposable local simulator. Use Node 24. The API reference includes merchant-facing contracts only; use the API base supplied during onboarding for real-backend calls.</p>
+          <h3 className="mt-5 font-bold text-slate-900">Run the disposable local example</h3>
+          <pre tabIndex={0} aria-label="Local synthetic merchant commands" className="mt-2 overflow-x-auto rounded-2xl bg-slate-900 p-5 text-sm leading-relaxed text-slate-100">{`# From the extracted starter root, with Node 24
+npm --prefix examples/merchant-integration run sandbox
+# Open http://127.0.0.1:4100
+# In a separate terminal, run the tests
+npm --prefix packages/partner-sdk test
+npm --prefix examples/merchant-integration test`}</pre>
+          <p className="mt-3 leading-relaxed text-slate-600">For the real-backend test mode, configure AWOOF_API_ORIGIN, AWOOF_WEB_ORIGIN, AWOOF_PRIVATE_KEY, AWOOF_PRODUCT_ID, AWOOF_VENDOR_ID, AWOOF_EXPECTED_PURPOSE, MERCHANT_ORIGIN (HTTPS), STUDENT_PRICE_KOBO and PAYMENT_GATEWAY as described in the starter README. For the hosted claim flow, AWOOF_EXPECTED_PURPOSE must be Student discount claim — the exact consent wording the claim page records; the reference rejects receipts with any other purpose. AWOOF_API_ORIGIN is the HTTPS API origin without /api or another path; AWOOF_WEB_ORIGIN is the HTTPS hosted web origin. For independent Paystack test payments, MERCHANT_PAYSTACK_TEST_SECRET stays on your merchant server; the Awoof operator separately configures PAYSTACK_MERCHANT_SECRET_KEYS. Use only the provider test environment for this example. For independent merchant test payments, the reference renders a test-only payment-email form and initializes the test charge from its server with MERCHANT_PAYSTACK_TEST_SECRET; after payment, the merchant verifies the exact order before reporting. For platform Paystack or merchant-attested reporting, set REFERENCE_REPORT_SECRET (at least 32 characters) and call its server-authenticated POST /payments/report; never expose that endpoint credential to the browser. For independent merchant test payments, the reference also receives signed events at /webhooks/paystack, verifies raw bytes and requeries the trusted test transaction. Follow the README for the exact server-only report payload.</p>
+          <p className="mt-3 leading-relaxed text-slate-600">Report the quoted student price in kobo. If Paystack adds a customer fee, verify that the requested amount matches the quote and the extra charge exactly matches the provider fee. Reconcile any discrepancy before fulfilment. Do not charge again.</p>
+          <nav aria-label="Merchant downloads" className="mt-4 flex flex-wrap gap-4">
+            <a href="/developers/merchant-starter.tar.gz" className="min-h-[44px] inline-flex items-center font-semibold text-[#3858bb] underline">Download merchant starter</a>
+            <a href="/developers/merchant-api.json" className="min-h-[44px] inline-flex items-center font-semibold text-[#3858bb] underline">Download merchant OpenAPI</a>
+          </nav>
+        </section>
+        {developerGuideSections.map((section) => (
+          <section key={section.id} id={section.id} aria-labelledby={`${section.id}-heading`} className="scroll-mt-24">
+            <h2 id={`${section.id}-heading`} className="text-2xl font-extrabold tracking-tight text-slate-900">{section.title}</h2>
+            {section.paragraphs.map((paragraph) => <p key={paragraph.slice(0, 48)} className="mt-3 leading-relaxed text-slate-600">{paragraph}</p>)}
+          </section>
+        ))}
+        {[developerExamples[3], developerExamples[1], developerExamples[2], developerExamples[0]].map((example, index) => (
+          <section key={example.title} aria-labelledby={`dev-section-${index}`}>
+            <h2 id={`dev-section-${index}`} className="text-2xl font-extrabold tracking-tight text-slate-900">{example.title}</h2>
+            <p className="mt-2 font-mono text-sm text-[#3858bb]">{example.route}</p>
+            <p className="mt-3 leading-relaxed text-slate-600">{example.body}</p>
+            <h3 className="mt-5 font-bold text-slate-900">Request</h3>
+            <pre tabIndex={0} aria-label={`Example request: ${example.route}`} className="mt-2 overflow-x-auto rounded-2xl bg-slate-900 p-5 text-sm leading-relaxed text-slate-100">
+              {example.request}
+            </pre>
+            <h3 className="mt-5 font-bold text-slate-900">Response</h3>
+            <pre tabIndex={0} aria-label="Example response" className="mt-2 overflow-x-auto rounded-2xl bg-slate-900 p-5 text-sm leading-relaxed text-slate-100">
+              {example.response}
+            </pre>
+          </section>
+        ))}
         <section id="widget-pilot" aria-labelledby="widget-pilot-heading" className="space-y-6">
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-5 text-amber-950">
             <h2 id="widget-pilot-heading" className="text-2xl font-extrabold tracking-tight">Controlled widget pilot</h2>
@@ -77,47 +127,6 @@ export default function DevelopersPage() {
           </div>
           <p className="text-sm leading-relaxed text-slate-600">Do not place codes in URLs, analytics, logs, or persistent browser storage. A pilot receipt is test-only even when <code>eligible</code> is true. Live use still requires an approved current-enrollment source, merchant integration, and release review. Read <Link href="/trust" className="underline">Security and Trust</Link> and <Link href="/privacy" className="underline">Privacy</Link> for the student-facing context.</p>
         </section>
-        <nav aria-label="Guide sections" className="flex flex-wrap gap-x-5 gap-y-3 text-sm font-semibold text-[#3858bb]">
-          {developerGuideSections.map((section) => <Link key={section.id} href={`#${section.id}`} className="min-h-[44px] inline-flex items-center underline">{section.title}</Link>)}
-          <Link href="#connections" className="min-h-[44px] inline-flex items-center underline">Partner connection options</Link>
-        </nav>
-        <section aria-labelledby="downloads">
-          <h2 id="downloads" className="text-2xl font-extrabold tracking-tight text-slate-900">Merchant starter and API reference</h2>
-          <p className="mt-3 leading-relaxed text-slate-600">Download the source starter, extract it and follow examples/merchant-integration/README.md. It includes the SDK, a merchant backend and disposable local simulator. Use Node 24. The API reference includes merchant-facing contracts only; use the API base supplied during onboarding for real-backend calls.</p>
-          <h3 className="mt-5 font-bold text-slate-900">Run the disposable local example</h3>
-          <pre tabIndex={0} aria-label="Local synthetic merchant commands" className="mt-2 overflow-x-auto rounded-2xl bg-slate-900 p-5 text-sm leading-relaxed text-slate-100">{`# From the extracted starter root, with Node 24; two terminals:
-AWOOF_SYNTHETIC=1 npm --prefix examples/merchant-integration run simulator
-AWOOF_SYNTHETIC=1 npm --prefix examples/merchant-integration start
-# Open http://127.0.0.1:4100
-npm --prefix packages/partner-sdk test
-npm --prefix examples/merchant-integration test`}</pre>
-          <p className="mt-3 leading-relaxed text-slate-600">For the real-backend test mode, configure AWOOF_API_ORIGIN, AWOOF_WEB_ORIGIN, AWOOF_PRIVATE_KEY, AWOOF_PRODUCT_ID, AWOOF_VENDOR_ID, AWOOF_EXPECTED_PURPOSE, MERCHANT_ORIGIN (HTTPS), STUDENT_PRICE_KOBO and PAYMENT_GATEWAY as described in the starter README. For the hosted claim flow, AWOOF_EXPECTED_PURPOSE must be Student discount claim — the exact consent wording the claim page records; the reference rejects receipts with any other purpose. AWOOF_API_ORIGIN is the HTTPS API origin without /api or another path; AWOOF_WEB_ORIGIN is the HTTPS hosted web origin. For independent Paystack test payments, MERCHANT_PAYSTACK_TEST_SECRET stays on your merchant server; the Awoof operator separately configures PAYSTACK_MERCHANT_SECRET_KEYS. Use only the provider test environment for this example. For independent merchant test payments, the reference renders a test-only payment-email form and initializes the test charge from its server with MERCHANT_PAYSTACK_TEST_SECRET; after payment, the merchant verifies the exact order before reporting. For platform Paystack or merchant-attested reporting, set REFERENCE_REPORT_SECRET (at least 32 characters) and call its server-authenticated POST /payments/report; never expose that endpoint credential to the browser. For independent merchant test payments, the reference also receives signed events at /webhooks/paystack, verifies raw bytes and requeries the trusted test transaction. Follow the README for the exact server-only report payload.</p>
-          <nav aria-label="Merchant downloads" className="mt-4 flex flex-wrap gap-4">
-            <a href="/developers/merchant-starter.tar.gz" className="min-h-[44px] inline-flex items-center font-semibold text-[#3858bb] underline">Download merchant starter</a>
-            <a href="/developers/merchant-api.json" className="min-h-[44px] inline-flex items-center font-semibold text-[#3858bb] underline">Download merchant OpenAPI</a>
-          </nav>
-        </section>
-        {developerGuideSections.map((section) => (
-          <section key={section.id} id={section.id} aria-labelledby={`${section.id}-heading`} className="scroll-mt-24">
-            <h2 id={`${section.id}-heading`} className="text-2xl font-extrabold tracking-tight text-slate-900">{section.title}</h2>
-            {section.paragraphs.map((paragraph) => <p key={paragraph.slice(0, 48)} className="mt-3 leading-relaxed text-slate-600">{paragraph}</p>)}
-          </section>
-        ))}
-        {[developerExamples[3], developerExamples[1], developerExamples[2], developerExamples[0]].map((example, index) => (
-          <section key={example.title} aria-labelledby={`dev-section-${index}`}>
-            <h2 id={`dev-section-${index}`} className="text-2xl font-extrabold tracking-tight text-slate-900">{example.title}</h2>
-            <p className="mt-2 font-mono text-sm text-[#3858bb]">{example.route}</p>
-            <p className="mt-3 leading-relaxed text-slate-600">{example.body}</p>
-            <h3 className="mt-5 font-bold text-slate-900">Request</h3>
-            <pre tabIndex={0} aria-label={`Example request: ${example.route}`} className="mt-2 overflow-x-auto rounded-2xl bg-slate-900 p-5 text-sm leading-relaxed text-slate-100">
-              {example.request}
-            </pre>
-            <h3 className="mt-5 font-bold text-slate-900">Response</h3>
-            <pre tabIndex={0} aria-label="Example response" className="mt-2 overflow-x-auto rounded-2xl bg-slate-900 p-5 text-sm leading-relaxed text-slate-100">
-              {example.response}
-            </pre>
-          </section>
-        ))}
         <section id="connections" aria-labelledby="connections-heading" className="scroll-mt-24">
           <h2 id="connections-heading" className="text-2xl font-extrabold tracking-tight text-slate-900">Choose a partner connection</h2>
           <p className="mt-3 leading-relaxed text-slate-600">Capability adapters separate identity, enrollment authority, offer fulfillment, redemption and authenticated payment events. Missing configuration returns unconfigured; a provider name never grants a benefit.</p>

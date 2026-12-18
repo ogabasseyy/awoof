@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { createMerchant } from '../server.js';
 async function freePort() { const server = createServer(); await new Promise(r => server.listen(0, '127.0.0.1', r)); const port = server.address().port; await new Promise(r => server.close(r)); return port; }
 test('independent merchant initialization and cookie-bound return verify test domain and exact binding', async () => {
-  const port = await freePort(); const origin = `https://127.0.0.1:${port}`; let checkoutId; let reference; let initializes = 0; let reports = 0; let domain = 'live';
+  const port = await freePort(); const origin = `https://127.0.0.1:${port}`; let checkoutId; let reference; let initializes = 0; let reports = 0; let domain = 'live'; let amounts = { amount: 80000 };
   const metadata = { awoofVendorId: 'vendor', awoofProductId: 'product', awoofBenefitAuthorizationId: 'benefit' };
   const app = createMerchant({ origin, apiOrigin: 'https://api.test', webOrigin: 'https://awoof.test', privateKey: 'awoof_test', productId: 'product', vendorId: 'vendor', amountKobo: 80000, paymentGateway: 'paystack_merchant', paystackSecret: 'sk_test_fixture', dbPath: ':memory:', fetchImpl: async (url, init) => {
     if (url.endsWith('/transaction/initialize')) {
@@ -14,10 +14,10 @@ test('independent merchant initialization and cookie-bound return verify test do
       assert.equal(init.headers.Authorization, 'Bearer sk_test_fixture');
       return Response.json({ status: true, data: { authorization_url: 'https://checkout.paystack.com/test-payment', reference } });
     }
-    if (url.includes('/transaction/verify/')) return Response.json({ status: true, data: { status: 'success', domain, reference, currency: 'NGN', amount: 80000, metadata } });
+    if (url.includes('/transaction/verify/')) return Response.json({ status: true, data: { status: 'success', domain, reference, currency: 'NGN', ...amounts, metadata } });
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; assert.equal(body.email, undefined); return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     reports++; assert.equal(body.email, undefined); assert.equal(body.paymentReference, reference); return Response.json({ success: true, data: { transactionId: 'transaction' } });
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r));
@@ -29,11 +29,25 @@ test('independent merchant initialization and cookie-bound return verify test do
     const initialize = await request('/payments/paystack-initialize', { method: 'POST', headers: { Origin: origin, Cookie: cookie }, body: 'email=checkout%40example.test' });
     assert.equal(initialize.status, 303); assert.equal(initialize.headers.get('location'), 'https://checkout.paystack.com/test-payment');
     const retry = await request('/payments/paystack-initialize', { method: 'POST', headers: { Origin: origin, Cookie: cookie } }); assert.equal(retry.status, 303); assert.equal(initializes, 1);
+    const saved = app.store.get(checkoutId);
+    saved.receipt.benefitValidUntil = new Date(0).toISOString();
+    app.store.put(checkoutId, saved);
+    assert.equal((await request('/payments/paystack-initialize', { method: 'POST', headers: { Origin: origin, Cookie: cookie } })).status, 409);
     assert.equal(JSON.stringify(app.store.get(checkoutId)).includes('checkout@example.test'), false);
     assert.equal((await request(`/payments/paystack-return?reference=${reference}`)).status, 403);
     assert.equal((await request('/payments/paystack-return?reference=another', { headers: { Cookie: cookie } })).status, 400);
     assert.equal((await request(`/payments/paystack-return?reference=${reference}`, { headers: { Cookie: cookie } })).status, 400); assert.equal(reports, 0);
     domain = 'test';
+    for (amounts of [
+      { amount: 79999, requested_amount: 80000, fees: 1 },
+      { amount: 81219, requested_amount: 80000, fees: 1218 },
+      { amount: 81219, fees: 1219 },
+      { amount: 80000, requested_amount: 79999, fees: 1 },
+    ]) {
+      assert.equal((await request(`/payments/paystack-return?reference=${reference}`, { headers: { Cookie: cookie } })).status, 400);
+      assert.equal(reports, 0);
+    }
+    amounts = { amount: 81219, requested_amount: 80000, fees: 1219 };
     assert.equal((await request(`/payments/paystack-return?reference=${reference}&trxref=${reference}`, { headers: { Cookie: cookie } })).status, 303); assert.equal(reports, 1);
     await request(`/payments/paystack-return?reference=${reference}`, { headers: { Cookie: cookie } }); assert.equal(reports, 1);
     assert.equal(app.store.get(checkoutId).state, 'reported');
@@ -44,13 +58,29 @@ test('evidence expiry does not extend the product authorization payment deadline
   const app = createMerchant({ origin, apiOrigin: 'https://api.test', webOrigin: 'https://awoof.test', privateKey: 'awoof_test', productId: 'product', vendorId: 'vendor', amountKobo: 80000, paymentGateway: 'paystack_merchant', paystackSecret: 'sk_test_fixture', dbPath: ':memory:', fetchImpl: async (url, init) => {
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 3600000).toISOString(), benefitValidUntil: new Date(Date.now() - 1).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 3600000).toISOString(), benefitValidUntil: new Date(Date.now() - 1).toISOString() } });
     providerCalls++; throw new Error('Must not initialize an expired benefit');
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r)); const request = (path, init = {}) => fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', ...init });
   try {
     const start = await request('/checkout', { method: 'POST', headers: { Origin: origin } }); const cookie = start.headers.get('set-cookie').split(';')[0];
     await request('/awoof/student-claim?assertion=' + 'a'.repeat(43), { headers: { Cookie: cookie } });
+    assert.equal((await request('/payments/paystack-initialize', { method: 'POST', headers: { Origin: origin, Cookie: cookie }, body: 'email=checkout%40example.test' })).status, 409); assert.equal(providerCalls, 0);
+  } finally { await new Promise(r => app.server.close(r)); app.store.close(); }
+});
+for (const quote of [undefined, { productId: 'product', currency: 'NGN', amountKobo: 90000 }, { productId: 'other', currency: 'NGN', amountKobo: 80000 }, { productId: 'product', currency: 'USD', amountKobo: 80000 }]) test(`Reject mismatched or absent quote before payment: ${JSON.stringify(quote)}`, async () => {
+  const port = await freePort(); const origin = `https://127.0.0.1:${port}`; let checkoutId; let providerCalls = 0;
+  const app = createMerchant({ origin, apiOrigin: 'https://api.test', webOrigin: 'https://awoof.test', privateKey: 'awoof_test', productId: 'product', vendorId: 'vendor', amountKobo: 80000, paymentGateway: 'paystack_merchant', paystackSecret: 'sk_test_fixture', dbPath: ':memory:', fetchImpl: async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote, validUntil: new Date(Date.now() + 3600000).toISOString(), benefitValidUntil: new Date(Date.now() + 600000).toISOString() } });
+    providerCalls++; throw new Error('Must not initialize an expired benefit');
+  } });
+  await new Promise(r => app.server.listen(port, '127.0.0.1', r)); const request = (path, init = {}) => fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', ...init });
+  try {
+    const start = await request('/checkout', { method: 'POST', headers: { Origin: origin } }); const cookie = start.headers.get('set-cookie').split(';')[0];
+    const callback = await request('/awoof/student-claim?assertion=' + 'a'.repeat(43), { headers: { Cookie: cookie } });
+    assert.equal(callback.status, 409);
     assert.equal((await request('/payments/paystack-initialize', { method: 'POST', headers: { Origin: origin, Cookie: cookie }, body: 'email=checkout%40example.test' })).status, 409); assert.equal(providerCalls, 0);
   } finally { await new Promise(r => app.server.close(r)); app.store.close(); }
 });
@@ -61,7 +91,7 @@ test('ambiguous exchange preserves original retry binding while a changed code f
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
     exchanges++; key ??= body.idempotencyKey; assert.equal(body.idempotencyKey, key);
     if (exchanges === 1) throw new Error('Ambiguous connection loss');
-    return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r)); const request = (path, init = {}) => fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', ...init });
   try {
@@ -81,7 +111,7 @@ test('ambiguous initialization timeout abandons the taken reference for a fresh 
     if (url.includes('/transaction/verify/')) { verifies++; assert.equal(url, `https://api.paystack.co/transaction/verify/${references[0]}`); return Response.json({ status: true, data: { reference: references[0], status: 'abandoned' } }); }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     throw new Error(`unexpected backend call ${url}`);
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r));
@@ -105,7 +135,7 @@ test('duplicate initialization rejection renews the reference instead of reposti
     if (url.includes('/transaction/verify/')) { verifies++; return Response.json({ status: true, data: { reference: references[0], status: 'abandoned' } }); }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     throw new Error(`unexpected backend call ${url}`);
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r));
@@ -128,7 +158,7 @@ test('definitive initialization rejection releases inputs so the email can be co
     if (url.includes('/transaction/verify/')) throw new Error('definitive rejection must not reconcile');
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     throw new Error(`unexpected backend call ${url}`);
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r));
@@ -151,7 +181,7 @@ test('references unknown upstream initialize with the held reference after recon
     if (url.includes('/transaction/verify/')) { verifies++; return Response.json({ status: false, message: 'Transaction reference not found' }, { status: 404 }); }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     throw new Error(`unexpected backend call ${url}`);
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r));
@@ -174,7 +204,7 @@ test('revoked merchant credentials hold the reference with a retryable configura
     if (url.includes('/transaction/verify/')) { verifies++; if (!credentialsFixed) return new Response('Unauthorized', { status: 401 }); return Response.json({ status: false, message: 'Transaction reference not found' }, { status: 404 }); }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     throw new Error(`unexpected backend call ${url}`);
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r));
@@ -217,7 +247,7 @@ test('malformed success bodies hold the reference and expired benefits reconcile
     if (url.includes('/transaction/verify/')) { verifies++; return Response.json({ status: false, message: 'Transaction reference not found' }, { status: 404 }); }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', benefitValidUntil: new Date(Date.now() + 600000).toISOString(), validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, benefitValidUntil: new Date(Date.now() + 600000).toISOString(), validUntil: new Date(Date.now() + 600000).toISOString() } });
     throw new Error(`unexpected backend call ${url}`);
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r));
@@ -249,7 +279,7 @@ test('a held reference already paid upstream settles instead of initializing aga
     if (url.includes('/transaction/verify/')) { verifies++; return Response.json({ status: true, data: { reference: references[0], status: 'success', amount: 80000, currency: 'NGN', domain: 'test', metadata } }); }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     if (url.endsWith('/transactions/report')) { reports++; return Response.json({ success: true, data: { transactionId: 'settled' } }); }
     throw new Error(`unexpected backend call ${url}`);
   } });
@@ -277,7 +307,7 @@ test('in-progress and unknown verification statuses hold the reference until it 
     if (url.includes('/transaction/verify/')) { verifies++; assert.equal(url, `https://api.paystack.co/transaction/verify/${references[0]}`); const status = pendingStatuses[verifies - 1] ?? 'success'; return Response.json({ status: true, data: { reference: references[0], status, amount: 80000, currency: 'NGN', domain: 'test', metadata } }); }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     if (url.endsWith('/transactions/report')) { reports++; assert.equal(body.paymentReference, references[0]); return Response.json({ success: true, data: { transactionId: 'settled' } }); }
     throw new Error(`unexpected backend call ${url}`);
   } });
@@ -312,7 +342,7 @@ test('terminal failed verification rotates the reference for a fresh initializat
     if (url.includes('/transaction/verify/')) { verifies++; return Response.json({ status: true, data: { reference: references[0], status: 'failed' } }); }
     const body = JSON.parse(init.body);
     if (url.endsWith('/claim-sessions')) { checkoutId = body.merchantCheckoutId; return Response.json({ success: true, data: { claimSessionId: 'session' } }); }
-    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', validUntil: new Date(Date.now() + 600000).toISOString() } });
+    if (url.endsWith('/exchange')) return Response.json({ success: true, data: { eligible: true, assuranceMethod: 'enrollment', campaignId: checkoutId, benefitAuthorizationId: 'benefit', quote: { productId: 'product', currency: 'NGN', amountKobo: 80000 }, validUntil: new Date(Date.now() + 600000).toISOString() } });
     throw new Error(`unexpected backend call ${url}`);
   } });
   await new Promise(r => app.server.listen(port, '127.0.0.1', r));
