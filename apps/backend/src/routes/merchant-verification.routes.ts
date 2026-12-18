@@ -49,10 +49,18 @@ import {
  *           type: string
  *           format: uuid
  *           description: Present only for product-bound exchanges. Authorizes one discounted transaction report for the bound product; generic campaign receipts never carry it.
+ *         quote:
+ *           type: object
+ *           description: Frozen student price on new product receipts. Check all fields against the order before charging. Historical receipts may omit this.
+ *           required: [productId, currency, amountKobo]
+ *           properties:
+ *             productId: { type: string, format: uuid }
+ *             currency: { type: string, enum: [NGN] }
+ *             amountKobo: { type: integer, minimum: 0 }
  *         benefitValidUntil:
  *           type: string
  *           format: date-time
- *           description: Persisted benefit authorization expiry for new product-bound receipts; the earlier of evidence expiry and two minutes after exchange. First settlement must complete before this deadline. Historical exact receipt retries are unchanged and may omit it; generic receipts never carry it.
+ *           description: Persisted benefit authorization expiry for new product-bound receipts; capped at evidence expiry and 15 minutes from hosted exchange (two minutes for direct assertions). First settlement must complete before this deadline. Historical exact receipt retries are unchanged and may omit it; generic receipts never carry it.
  *     MerchantClaimSession:
  *       type: object
  *       additionalProperties: false
@@ -345,6 +353,7 @@ export type ExchangeAssertion = (merchantKey: string, input: {
     institutionId: string; verifiedAt: string; validUntil: string; campaignId: string;
     purpose: string; benefitAuthorizationId?: string;
     benefitValidUntil?: string;
+    quote?: { productId: string; currency: 'NGN'; amountKobo: number };
 }>;
 export type CreateClaimSession = (merchantKey: string, input: ClaimSessionInput) => Promise<ClaimSessionResult>;
 export type ReadClaimSession = (sessionId: string) => Promise<ClaimSessionPublic>;

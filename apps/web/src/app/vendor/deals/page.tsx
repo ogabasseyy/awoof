@@ -316,6 +316,7 @@ function VendorDealsContent() {
                                         </div>
                                     )}
                                     <div className="p-5">
+                                        <p className="mb-2 text-xs text-slate-600">Product ID <code className="break-all select-all">{product.id}</code></p>
                                         <div className="mb-2 flex items-start justify-between gap-2">
                                             <h3 className="text-lg font-semibold text-slate-900 line-clamp-2">{product.name}</h3>
                                             <span

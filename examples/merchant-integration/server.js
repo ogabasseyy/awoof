@@ -1,3 +1,4 @@
+import { checkSetup } from './setup.js';
 import { createServer } from 'node:http';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -25,6 +26,19 @@ export function createMerchant({ origin, apiOrigin, webOrigin, privateKey, produ
     if (row.receipt?.benefitValidUntil !== undefined) return Date.parse(row.receipt.benefitValidUntil);
     // Older backend receipts omit the benefit TTL. Never substitute evidence TTL.
     return Date.parse(row.exchangeStartedAt ?? '') + 120000;
+  }
+  function assertQuote(row, receipt) {
+    const quote = receipt?.quote;
+    if (!quote || typeof quote.productId !== 'string' || quote.productId.toLowerCase() !== row.productId.toLowerCase() || quote.currency !== 'NGN' ||
+        quote.amountKobo !== row.amountKobo || !Number.isSafeInteger(quote.amountKobo)) {
+      throw fail('Order and Awoof quote differ or quote missing. Check the product and price before a new checkout.');
+    }
+  }
+  function requirePayable(row) {
+    assertQuote(row, row.receipt);
+    if (!(Date.parse(row.receipt.validUntil) > Date.now()) || !(benefitDeadline(row) > Date.now())) {
+      throw fail('Benefit authorization expired. Check existing payment status before starting again.');
+    }
   }
   function checkout(req) {
     const nonce = (req.headers.cookie ?? '').split(';').map(x => x.trim()).find(x => x.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
@@ -101,12 +115,13 @@ export function createMerchant({ origin, apiOrigin, webOrigin, privateKey, produ
     current.initializedReference = `awoof-${randomUUID()}`;
     return false;
   }
+  const formRedirects = [trustedBase(webOrigin, synthetic), ...(paymentGateway === 'paystack_merchant' ? ['https://checkout.paystack.com'] : [])];
   const server = createServer(async (req, res) => {
     try {
       if (req.headers.host !== new URL(origin).host) throw fail('Unexpected Host', 400);
       const url = new URL(req.url, origin);
       if (req.method === 'GET' && url.pathname === '/') {
-        html(res, `<h1>Awoof merchant reference</h1><p>${synthetic ? 'Synthetic local simulator. No enrollment authority or real money.' : 'Real Awoof sandbox backend. Test payments only; no live money.'}</p><p>One item; student price ${amountKobo} NGN kobo. This price must match the Awoof product quote.</p><form method="post" action="/checkout"><button>Start student checkout</button></form><p><a href="/checkout">Resume checkout</a></p>`); return;
+        html(res, `<h1>Awoof merchant reference</h1><p>${synthetic ? 'Synthetic local simulator. No enrollment authority or real money.' : 'Real Awoof sandbox backend. Test payments only; no live money.'}</p><p>One item; student price ${amountKobo} NGN kobo. This price must match the Awoof product quote.</p><form method="post" action="/checkout"><button>Start student checkout</button></form><p><a href="/checkout">Resume checkout</a></p>`, formRedirects); return;
       }
       if (req.method === 'POST' && url.pathname === '/checkout') {
         requireOrigin(req);
@@ -154,13 +169,14 @@ export function createMerchant({ origin, apiOrigin, webOrigin, privateKey, produ
           // (student-approved consent wording) must match this merchant's
           // configured intent exactly before any benefit is honored.
           if (receipt.eligible !== true || receipt.assuranceMethod !== 'enrollment' || receipt.campaignId !== row.id || (expectedPurpose !== undefined && receipt.purpose !== expectedPurpose) || !receipt.benefitAuthorizationId || !(Date.parse(receipt.validUntil) > Date.now())) throw fail('Current product enrollment authorization required', 403);
+          assertQuote(current, receipt);
           current.receipt = receipt; current.state = 'authorized'; store.put(row.id, current);
         });
         redirect(res, '/checkout'); return;
       }
       if (req.method === 'GET' && url.pathname === '/checkout') {
         const { row } = checkout(req);
-        html(res, `<h1>Checkout ${escape(row.state)}</h1><p>${escape(row.id)}</p><p>Payment model: ${escape(row.paymentGateway)}${row.paymentGateway === 'other' ? ` (merchant-attested${synthetic ? '; synthetic in this walkthrough' : '; no external provider verification by Awoof'})` : row.paymentGateway === 'paystack_merchant' ? ' (independent merchant account)' : ' (Awoof-account collection)'}</p>${['creating', 'awaiting_claim'].includes(row.state) ? '<form method="post" action="/resume-claim"><button>Resume the same claim session</button></form>' : ''}${row.state === 'authorized' && synthetic ? '<form method="post" action="/payments/simulate"><button>Simulate payment and report</button></form>' : ''}${['authorized', 'payment_initializing'].includes(row.state) && !synthetic && row.paymentGateway === 'paystack_merchant' ? '<form method="post" action="/payments/paystack-initialize"><label>Payment email (sent only to Paystack)<input name="email" type="email" required autocomplete="email"></label><button>Start merchant Paystack test payment</button></form><p>Test keys only. No live payments. After payment, the merchant verifies the exact order before reporting.</p>' : ''}${row.state === 'payment_initialized' ? '<form method="post" action="/payments/paystack-initialize"><button>Resume the same test payment</button></form>' : ''}${row.state === 'payment_initialization_unknown' && !synthetic && row.paymentGateway === 'paystack_merchant' ? '<form method="post" action="/payments/paystack-initialize"><label>Payment email (sent only to Paystack)<input name="email" type="email" required autocomplete="email"></label><button>Reconcile the pending test payment</button></form><p>Initialization outcome unknown. Retrying reconciles the held reference instead of starting a duplicate payment.</p>' : ''}${row.state === 'authorized' && !synthetic && row.paymentGateway !== 'paystack_merchant' ? `<p>Your existing payment backend must confirm the payment in the configured collection model, then use the authenticated server reporting endpoint.</p>` : ''}${['reconciliation_required', 'paid_pending_report'].includes(row.state) ? '<p>Payment exists but Awoof settlement is not confirmed. Do not re-charge or obtain a new authorization. Investigate eligibility/expiry/provider state first.</p><form method="post" action="/reconcile"><button>Retry the identical report</button></form>' : ''}${row.state === 'reported' ? `<p>Report recorded once.${synthetic ? ' Synthetic results do not prove real backend or merchant activation.' : ''}</p>` : ''}`); return;
+        html(res, `<h1>Checkout ${escape(row.state)}</h1><p>${escape(row.id)}</p><p>Payment model: ${escape(row.paymentGateway)}${row.paymentGateway === 'other' ? ` (merchant-attested${synthetic ? '; synthetic in this walkthrough' : '; no external provider verification by Awoof'})` : row.paymentGateway === 'paystack_merchant' ? ' (independent merchant account)' : ' (Awoof-account collection)'}</p>${['creating', 'awaiting_claim'].includes(row.state) ? '<form method="post" action="/resume-claim"><button>Resume the same claim session</button></form>' : ''}${row.state === 'authorized' && synthetic ? '<form method="post" action="/payments/simulate"><button>Simulate payment and report</button></form>' : ''}${['authorized', 'payment_initializing'].includes(row.state) && !synthetic && row.paymentGateway === 'paystack_merchant' ? '<form method="post" action="/payments/paystack-initialize"><label>Payment email (sent only to Paystack)<input name="email" type="email" required autocomplete="email"></label><button>Start merchant Paystack test payment</button></form><p>Test keys only. No live payments. After payment, the merchant verifies the exact order before reporting.</p>' : ''}${row.state === 'payment_initialized' ? '<form method="post" action="/payments/paystack-initialize"><button>Resume the same test payment</button></form>' : ''}${row.state === 'payment_initialization_unknown' && !synthetic && row.paymentGateway === 'paystack_merchant' ? '<form method="post" action="/payments/paystack-initialize"><label>Payment email (sent only to Paystack)<input name="email" type="email" required autocomplete="email"></label><button>Reconcile the pending test payment</button></form><p>Initialization outcome unknown. Retrying reconciles the held reference instead of starting a duplicate payment.</p>' : ''}${row.state === 'authorized' && !synthetic && row.paymentGateway !== 'paystack_merchant' ? `<p>Your existing payment backend must confirm the payment in the configured collection model, then use the authenticated server reporting endpoint.</p>` : ''}${['reconciliation_required', 'paid_pending_report'].includes(row.state) ? '<p>Payment exists but Awoof settlement is not confirmed. Do not re-charge or obtain a new authorization. Investigate eligibility/expiry/provider state first.</p><form method="post" action="/reconcile"><button>Retry the identical report</button></form>' : ''}${row.state === 'reported' ? `<p>Report recorded once.${synthetic ? ' Synthetic results do not prove real backend or merchant activation.' : ''}</p>` : ''}`, formRedirects); return;
       }
       if (req.method === 'POST' && url.pathname === '/payments/paystack-initialize') {
         requireOrigin(req); const { row } = checkout(req);
@@ -184,7 +200,7 @@ export function createMerchant({ origin, apiOrigin, webOrigin, privateKey, produ
           // reconciled above first, so an outage outlasting the benefit
           // window still determines the upstream outcome instead of
           // stranding the reference unexamined.
-          if (!(Date.parse(current.receipt.validUntil) > Date.now()) || !(benefitDeadline(current) > Date.now())) throw fail('Benefit authorization expired; do not start payment');
+          requirePayable(current);
           current.initializedReference ??= `awoof-${randomUUID()}`; current.state = 'payment_initializing'; store.put(current.id, current);
           let response;
           try {
@@ -232,7 +248,9 @@ export function createMerchant({ origin, apiOrigin, webOrigin, privateKey, produ
           if (destination.protocol !== 'https:' || destination.hostname !== 'checkout.paystack.com' || destination.port || destination.username || destination.password) throw fail('Unexpected payment checkout destination', 502);
           current.paymentUrl = destination.href; current.state = 'payment_initialized'; store.put(current.id, current);
         });
-        redirect(res, store.get(row.id).paymentUrl ?? '/checkout'); return;
+        const result = store.get(row.id);
+        if (result.paymentUrl) requirePayable(result);
+        redirect(res, result.paymentUrl ?? '/checkout'); return;
       }
       if (req.method === 'GET' && url.pathname === '/payments/paystack-return') {
         const { row } = checkout(req); const reference = url.searchParams.get('reference');
@@ -247,7 +265,7 @@ export function createMerchant({ origin, apiOrigin, webOrigin, privateKey, produ
       if (req.method === 'POST' && url.pathname === '/payments/simulate') {
         requireOrigin(req); if (!synthetic) throw fail('Synthetic payments disabled', 404);
         const { row } = checkout(req);
-        await once(row.id, async () => { const current = store.get(row.id); if (!current.receipt) throw fail('Claim first'); if (!current.paymentReference && !(benefitDeadline(current) > Date.now())) throw fail('Benefit authorization expired; do not start payment'); current.paymentReference ??= `synthetic_${current.id}`; current.state = current.state === 'reported' ? 'reported' : 'paid_pending_report'; store.put(current.id, current); await report(current); });
+        await once(row.id, async () => { const current = store.get(row.id); if (!current.receipt) throw fail('Claim first'); if (!current.paymentReference) requirePayable(current); current.paymentReference ??= `synthetic_${current.id}`; current.state = current.state === 'reported' ? 'reported' : 'paid_pending_report'; store.put(current.id, current); await report(current); });
         redirect(res, '/checkout'); return;
       }
       if (req.method === 'POST' && url.pathname === '/reconcile') {
@@ -321,6 +339,10 @@ export function createMerchant({ origin, apiOrigin, webOrigin, privateKey, produ
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const synthetic = process.env.AWOOF_SYNTHETIC === '1'; const port = Number(process.env.PORT ?? 4100);
+  if (!synthetic) {
+    const errors = checkSetup(process.env);
+    if (errors.length) throw new Error('Missing or invalid settings: ' + errors.join(', '));
+  }
   // Fixture product/vendor/price defaults exist only for the synthetic
   // walkthrough. In real mode a missing value must fail startup, never
   // silently bind a paid checkout to placeholder metadata or pricing.

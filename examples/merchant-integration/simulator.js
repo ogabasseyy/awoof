@@ -10,6 +10,7 @@ export const SYNTHETIC_PURPOSE = 'Synthetic student discount (local test only)';
 export function createSimulator({ origin = 'http://localhost:4200', merchantOrigin = 'http://127.0.0.1:4100', dbPath = './.local/simulator.sqlite' } = {}) {
   for (const value of [origin, merchantOrigin]) { const url = new URL(value); if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname) || url.pathname !== '/') throw new Error('Simulator requires bare loopback HTTP origins'); }
   const store = new Store(dbPath);
+  const formRedirects = [merchantOrigin];
   const server = createServer(async (req, res) => {
     try {
       if (req.headers.host !== new URL(origin).host) { json(res, 400, { error: 'Loopback Host required' }); return; }
@@ -17,7 +18,7 @@ export function createSimulator({ origin = 'http://localhost:4200', merchantOrig
       if (req.method === 'GET' && url.pathname === `/marketplace/${PRODUCT}`) {
         const id = url.searchParams.get('claimSession'); const session = store.get(id);
         if (!session) { json(res, 404, { error: 'Unknown synthetic claim session' }); return; }
-        html(res, `<h1>Synthetic Awoof simulator</h1><p>No authentication, consent or enrollment authority is exercised. Never use this as real verification or deploy it.</p><p>Disposable student price: 80000 NGN kobo.</p><form method="post" action="/synthetic/claim"><input type="hidden" name="session" value="${escape(id)}"><label>Simulated outcome <select name="scenario"><option>eligible</option><option>ineligible</option><option>expired</option></select></label><button>Simulate claim</button></form>`); return;
+        html(res, `<h1>Synthetic Awoof simulator</h1><p>No authentication, consent or enrollment authority is exercised. Never use this as real verification or deploy it.</p><p>Disposable student price: 80000 NGN kobo.</p><form method="post" action="/synthetic/claim"><input type="hidden" name="session" value="${escape(id)}"><label>Simulated outcome <select name="scenario"><option>eligible</option><option>ineligible</option><option>expired</option></select></label><button>Simulate claim</button></form>`, formRedirects); return;
       }
       if (req.method === 'POST' && url.pathname === '/synthetic/claim') {
         if (req.headers.origin !== origin) { json(res, 403, { error: 'Synthetic Origin required' }); return; }
@@ -46,7 +47,7 @@ export function createSimulator({ origin = 'http://localhost:4200', merchantOrig
         if (session.receipt && session.exchangeKey !== body.idempotencyKey) { json(res, 409, { success: false }); return; }
         if (!session.receipt && session.expiresAt < Date.now()) { json(res, 409, { success: false }); return; }
         session.exchangeKey = body.idempotencyKey;
-        session.receipt ??= { receiptId: randomUUID(), merchantSubject: randomUUID(), eligible: true, assuranceMethod: 'enrollment', institutionId: randomUUID(), verifiedAt: new Date().toISOString(), validUntil: new Date(Date.now() + 600000).toISOString(), campaignId: session.checkout, purpose: SYNTHETIC_PURPOSE, benefitAuthorizationId: randomUUID(), benefitValidUntil: new Date(Date.now() + 120000).toISOString() };
+        session.receipt ??= { receiptId: randomUUID(), merchantSubject: randomUUID(), eligible: true, assuranceMethod: 'enrollment', institutionId: randomUUID(), verifiedAt: new Date().toISOString(), validUntil: new Date(Date.now() + 600000).toISOString(), campaignId: session.checkout, purpose: SYNTHETIC_PURPOSE, quote: { productId: PRODUCT, currency: 'NGN', amountKobo: 80000 }, benefitAuthorizationId: randomUUID(), benefitValidUntil: new Date(Date.now() + 600000).toISOString() };
         store.put(session.id, session); json(res, 200, { success: true, data: session.receipt }); return;
       }
       if (url.pathname === '/api/vendors/transactions/report') {

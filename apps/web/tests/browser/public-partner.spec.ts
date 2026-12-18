@@ -95,3 +95,13 @@ for (const width of [360, 768, 1440]) {
     await expect(page.getByRole('heading', { name: 'Choose a partner connection' })).toBeVisible();
   });
 }
+
+test('merchant quickstart leads with checkout and separates the optional widget', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.goto('/developers');
+  await expect(page.locator('main h2').first()).toHaveText('Test a student checkout');
+  await expect(page.locator('main')).toContainText('npm --prefix examples/merchant-integration run sandbox');
+  await expect(page.locator('main')).toContainText('quote.amountKobo');
+  await expect(page.locator('main')).toContainText('15 minutes');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});

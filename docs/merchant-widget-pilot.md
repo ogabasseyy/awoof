@@ -36,3 +36,21 @@ Do not expire a received code using the browser's clock. Student and merchant cl
 - Locally verify popup sign-in return, explicit consent, current status, exchange, cross-origin rejection, expired/replayed code, a revoked/expired evidence path, clock skew, and opener preservation with the merchant's effective COOP response header using synthetic accounts. A browser build or domain-check alone does not prove this flow.
 - Before any real merchant use, verify an operational current-enrollment authority, its expiry/revocation behavior, the configured institution policy, legal/data-sharing approvals, merchant acceptance, exact deployment flags, and Ogabassey's checkout/session/price controls. This branch does not activate any of these.
 - Public `/developers` now describes the controlled synthetic-account widget contract and labels it unavailable for general installation; `/partner`, `/trust`, `/help`, privacy and vendor integration retain their live-availability boundaries. Keep the pilot label until a reviewed rollout. The pilot page itself is noindex, returns an unavailable notice by default, and links to the existing trust/privacy/help routes when enabled. Swagger `/api-docs` is mounted only in development, so `/developers` is the public guide rather than a link to a production Swagger route.
+
+## Hosted checkout readiness before merchant handoff
+
+Use the product-bound hosted redirect for checkout. The generic popup above remains a separate synthetic demonstration.
+
+1. Run the packaged starter on Node 24 with `npm --prefix examples/merchant-integration run sandbox`. Exercise eligible, ineligible, expired and repeat refresh outcomes. This uses local simulated services only.
+2. In an approved test environment confirm the vendor account is active, issue a merchant key through the existing private channel, register the exact checkout origin and confirm the return URL. Match the vendor ID under Checkout origins and the product ID under Manage deals to an active stocked product with an agreed student price. Arrange the merchant-specific Paystack test configuration separately.
+3. From the repository root with backend dependencies installed and DATABASE_URL and PAYSTACK_MERCHANT_SECRET_KEYS supplied by the test environment, run the read-only check below. Keep secrets out of shell arguments and reports.
+
+```sh
+node apps/backend/scripts/merchant-readiness.mjs <vendor-uuid> <product-uuid> https://shop.example.test <price-in-kobo>
+```
+
+Replace angle-bracket placeholders first. Exit 0 means the configuration indicators passed, 1 means a missing prerequisite, and 2 means a check error. This cannot validate key possession, Paystack acceptance, institutional authority or network access. Run the starter's check-setup command separately with its connected environment.
+
+4. Before activation, confirm the merchant agreement, disclosure, authorised current enrolment source and support owner. Check actual deployed developer downloads, dashboard IDs, links, keyboard access and mobile layout. Exercise a controlled test checkout including consent, denial, expiry, payment verification and duplicate reporting. School login alone cannot establish current enrolment.
+5. Compare product ID, NGN currency and integer kobo before payment. Use benefitValidUntil for the payment deadline. A hosted reservation lasts at most 15 minutes and may end earlier. If a payment outcome is uncertain, reconcile the existing provider reference and Awoof order before retrying. Never start a second charge to recover a lost response.
+6. For refunds, confirm the provider refund first. With the vendor's authenticated account read GET /api/vendors/orders/{id}, then record a confirmed refund via PUT /api/vendors/orders/{id}/status with status refunded. Read back after a lost response. Updating Awoof alone does not move funds. Assign late payments, unresolved refunds and discrepancies to the reconciliation owner before launch.
