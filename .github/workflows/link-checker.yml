@@ -29,6 +29,17 @@ jobs:
             cache-lychee-${{ runner.os }}-
             cache-lychee-
 
+      # Research citations manually checked 2026-12-18. The ICO rejects
+      # the crawler (403) and Emirates resets HTTP/2. Check these exact
+      # URLs on scheduled and manual runs, keeping all other links gated.
+      - name: Defer two external research citations to the weekly audit
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: |
+          cat >> .lycheeignore <<'PATTERNS'
+          ^https://ico[.]org[.]uk/for-organisations/uk-gdpr-guidance-and-resources/individual-rights/individual-rights/right-to-erasure/$
+          ^https://www[.]emirates[.]com/us/english/special-offers/student-special-fares/$
+          PATTERNS
+
       - name: Link Checker
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
