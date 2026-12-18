@@ -13,6 +13,8 @@ fail() {
 case "${1:-}" in
   run)
     # Host-level flock in cron prevents overlapping invocations.
+    # The cron watchdog sends TERM even when a previous success is fresh.
+    trap 'fail' TERM
     result=$(docker exec -u nodejs awoof-backend node dist/scripts/cleanup-benefit-authorizations.js 2>/dev/null) || fail
     summary=$(printf '%s\n' "$result" | grep -E '^benefit authorization cleanup complete: restored=[0-9]+ deleted=[0-9]+ sessions=[0-9]+$') || fail
     printf '%s\n' "$summary" > "$marker.$$"

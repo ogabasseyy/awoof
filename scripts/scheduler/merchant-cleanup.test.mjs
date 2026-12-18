@@ -14,11 +14,15 @@ test('cleanup only marks a validated run, detects stale and failed jobs, never p
   writeFileSync(join(dir,'docker'), `#!/bin/sh
 test "$*" = 'exec -u nodejs awoof-backend node dist/scripts/cleanup-benefit-authorizations.js' || exit 9
 echo 'private diagnostic' >&2
+if [ "$RC" = timeout ]; then
+  kill -TERM "$RUN_PID"
+  exit 0
+fi
 echo "$RESULT"
 exit "$RC"
 `, {mode: 0o700});
   const run = (action, result = '', rc = '0') => {
-    const r = spawnSync('sh',[script,action],{ encoding:'utf8', env:{
+    const r = spawnSync('sh',['-c','export RUN_PID=$$; exec sh "$1" "$2"','scheduler',script,action],{ encoding:'utf8', env:{
       PATH:dir + ':' + process.env.PATH, HOME:dir, AWOOF_JOB_DIR:dir, RESULT:result, RC:rc,
     }});
     assert.doesNotMatch(r.stderr + r.stdout,/private diagnostic/);
@@ -35,6 +39,11 @@ exit "$RC"
   assert.notEqual(run('run',ok,'1').status,0);
   assert.notEqual(run('check').status,0);
   assert.equal(run('run',ok).status,0);
+  assert.notEqual(run('run',ok,'timeout').status,0);
+  assert.equal(existsSync(join(dir,'failed')),true);
+  assert.notEqual(run('check').status,0);
+  assert.equal(run('run',ok).status,0);
+  assert.equal(run('check').status,0);
   utimesSync(marker,1,1);
   assert.notEqual(run('check').status,0);
 });
