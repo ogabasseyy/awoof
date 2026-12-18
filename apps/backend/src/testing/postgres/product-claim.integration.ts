@@ -980,3 +980,28 @@ test('cross-industry preview binds enrolment and references without touching inv
         await pool.end();
     }
 });
+
+if (process.env.AWOOF_MERCHANT_STAGE === '1') {
+    test('local merchant stage from claim to payment, refund and cleanup', async () => {
+        const pool = createTestPool();
+        const client = await pool.connect();
+        try {
+            const f = await createClaimFixture(client, pool);
+            const app = express();
+            app.use(express.json());
+            app.use('/api/merchant-verification', createMerchantVerificationRouter({ pool }));
+            app.use('/api/vendors', (await import('../../routes/vendors.routes.js')).default);
+            const token = jwtService.generateAccessToken({ userId: f.owner, email: 'owner@example.invalid', role: 'vendor' });
+            const stage = await import(join(process.cwd(), 'scripts/merchant-stage.mjs'));
+            await stage.run({ f, app, token, client, config: (await import('../../config/env.js')).config,
+                axios: (await import('axios')).default,
+                claim: (id: string) => claimProductBenefit(pool, f.student, {
+                    merchantClaimSessionId: id, disclosureGrantId: f.disclosure,
+                }) });
+        } finally {
+            client.release();
+            await pool.end();
+            await db.close();
+        }
+    });
+}

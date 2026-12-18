@@ -1,0 +1,25 @@
+name: Merchant staging rehearsal
+on:
+  push:
+    branches: [codex/merchant-stage]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: merchant-staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+      - run: npm ci --prefix apps/backend --no-audit --no-fund
+      - run: npm ci --prefix apps/web --no-audit --no-fund
+      - name: Run disposable merchant staging with Chrome and PostgreSQL
+        run: |
+          google-chrome --version
+          PATH="$(pg_config --bindir):$PATH"
+          scripts/merchant-stage.sh
