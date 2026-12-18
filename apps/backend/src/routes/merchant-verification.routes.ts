@@ -1,3 +1,4 @@
+import { benefitPreview } from './benefit-preview.js';
 import { benefitCommand, runBenefit } from '../services/verification/industry-benefit.service.js';
 import { Router } from 'express';
 import type { Pool } from 'pg';
@@ -406,6 +407,7 @@ export function createMerchantVerificationRouter(deps: MerchantVerificationRoute
             const data = await runBenefit(pool(), merchantKeyFrom(req), benefitCommand.parse(req.body));
             res.json({ success: true, data });
         }));
+        router.use('/preview', benefitPreview(pool));
     }
     router.post('/exchange', asyncHandler(async (req,res) => {
         const data = await exchangeAssertion(merchantKeyFrom(req), exchange.parse(req.body));

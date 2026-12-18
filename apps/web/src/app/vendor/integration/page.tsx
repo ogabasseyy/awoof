@@ -9,6 +9,7 @@
 import { useState, useEffect } from 'react';
 import { BarChart3, CreditCard, LayoutDashboard, LifeBuoy, Puzzle, Settings, ShoppingBag, Tag, Code, Key, Copy, Check, CheckCircle2, AlertCircle } from 'lucide-react';
 import Link from 'next/link';
+import BenefitPreview from './BenefitPreview';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -383,6 +384,8 @@ export default function VendorIntegrationPage() {
                     {/* Widget Integration Tab */}
                     {activeTab === 'widget' && (
                         <div className="space-y-6">
+                            {process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_BENEFIT_PREVIEW === 'true' && widgetConfig &&
+                                <BenefitPreview vendorId={widgetConfig.vendorId} origins={widgetConfig.allowedOrigins ?? []} />}
                             {/* Widget config: allowed domains + API key */}
                             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
                                 <h2 className="mb-2 text-lg font-semibold text-slate-900">Checkout origin settings</h2>
