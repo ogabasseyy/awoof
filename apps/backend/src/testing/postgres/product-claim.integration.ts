@@ -1,3 +1,11 @@
+import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { jwtService } from '../../services/auth/jwt.service.js';
+import { db } from '../../config/database.js';
+import express from 'express';
+import { createMerchantVerificationRouter } from '../../routes/merchant-verification.routes.js';
+import { benefitCommand, runBenefit } from '../../services/verification/industry-benefit.service.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -831,4 +839,144 @@ test('exchange requires claim-session proof exactly for claim-bound codes', asyn
         assert.equal(receipt.eligible, true);
         assert.equal(typeof receipt.benefitAuthorizationId, 'string');
     } finally { client.release(); await pool.end(); }
+});
+
+
+test('cross-industry preview binds enrolment and references without touching inventory', async () => {
+    const pool = createTestPool();
+    const client = await pool.connect();
+    const previous = process.env.AWOOF_BENEFIT_PREVIEW;
+    try {
+        const f = await createClaimFixture(client, pool);
+        const make = async (policy: object, existingOffer?: string) => {
+            const offerId = existingOffer ?? randomUUID();
+            const reference = randomUUID();
+            const campaignId = offerId + ':' + reference;
+            const purpose = 'student-discount';
+            if (!existingOffer) await client.query('INSERT INTO preview_offers(id,vendor_id,origin,purpose,policy) VALUES ($1,$2,$3,$4,$5)',
+                [offerId, f.vendor, f.origin, purpose, policy]);
+            const { code } = await issueMerchantAssertion(pool, f.student, {
+                vendorId: f.vendor, origin: f.origin, purpose, campaignId, disclosureGrantId: f.disclosure,
+            });
+            const receipt = await exchangeMerchantAssertion(pool, f.key, { code, campaignId, idempotencyKey: randomUUID() });
+            return { vendorId: f.vendor, offerId, reference, receiptId: receipt.receiptId };
+        };
+        const run = (binding: object, action: string, extra = {}) =>
+            runBenefit(pool, f.key, benefitCommand.parse({ ...binding, action, ...extra }));
+        const flight = await make({ mode: 'discount', bps: 1500, capKobo: 2000000 });
+        const fare = { grossKobo: 15000000, eligibleKobo: 12000000, currency: 'NGN',
+            quoteUntil: new Date(Date.now() + 300000).toISOString() };
+        delete process.env.AWOOF_BENEFIT_PREVIEW;
+        await assert.rejects(run(flight, 'authorize', fare));
+        process.env.AWOOF_BENEFIT_PREVIEW = f.vendor + ':' + f.student;
+        await assert.rejects(run({ ...flight, reference: randomUUID() }, 'authorize', fare));
+        const app = express();
+        app.use('/api/merchant-verification', express.json(), createMerchantVerificationRouter({ pool }));
+        const server = app.listen(0, '127.0.0.1');
+        try {
+            await once(server, 'listening');
+            const res = await fetch('http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api/merchant-verification/preview/benefits', {
+                method: 'POST', headers: { Authorization: 'Bearer ' + f.key, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...flight, action: 'authorize', ...fare }),
+            });
+            assert.equal(res.status, 200);
+            assert.equal(res.headers.get('cache-control'), 'no-store');
+            assert.deepEqual(Object.keys((await res.json() as { data: object }).data).sort(),
+                ['applied', 'expiresAt', 'payableKobo', 'refundedKobo', 'state']);
+            const vendor = jwtService.generateAccessToken({ userId: f.owner, email: 'owner@example.invalid', role: 'vendor' });
+            const student = jwtService.generateAccessToken({ userId: f.student, email: f.studentEmail, role: 'student' });
+            async function post(path: string, token: string, body: object) {
+                const response = await fetch('http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api/merchant-verification/preview/' + path, {
+                    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                assert.equal(response.status, 200);
+                return (await response.json() as { data: Record<string, string | boolean> }).data;
+            }
+            const configured = await post('offers', vendor, { vendorId: f.vendor, origin: f.origin,
+                purpose: 'student-discount', policy: { mode: 'voucher' } });
+            const ticket = await make({}, String(configured.id));
+            await post('benefits', f.key, { ...ticket, action: 'authorize' });
+            const shown = await post('present', student, { reference: ticket.reference, vendorId: f.vendor });
+            assert.match(String(shown.code), /^[a-f0-9]{32}$/);
+            const scans = await Promise.all([1, 2].map(() => post('scan', vendor, { vendorId: f.vendor, code: shown.code })));
+            assert.equal(scans.filter(item => item.applied).length, 1);
+            await post('disable', vendor, { vendorId: f.vendor, offerId: configured.id });
+            await client.query('UPDATE preview_benefits SET presentation_until=clock_timestamp() WHERE reference=$1', [ticket.reference]);
+            const cleanup = await promisify(execFile)(process.execPath, [
+                ...(import.meta.url.endsWith('.ts') ? ['--import', 'tsx'] : []),
+                fileURLToPath(new URL('../../scripts/cleanup-benefit-authorizations.' + (import.meta.url.endsWith('.ts') ? 'ts' : 'js'), import.meta.url)),
+            ]);
+            assert.match(cleanup.stdout, /benefit authorization cleanup complete/);
+            const stored = (await client.query('SELECT state,presentation_hash,presentation_until FROM preview_benefits WHERE reference=$1',
+                [ticket.reference])).rows[0];
+            assert.deepEqual(stored, { state: 'redeemed', presentation_hash: null, presentation_until: null });
+            if (process.env.AWOOF_TEST_BENEFIT_BROWSER === '1') {
+                const web = join(process.cwd(), '../web');
+                await promisify(execFile)(join(web, 'node_modules/.bin/playwright'),
+                    ['test', 'tests/browser/industry-benefits.spec.ts', '--timeout=65000'], {
+                        cwd: web, timeout: 120000,
+                        env: { PATH: process.env.PATH, HOME: process.env.HOME, NEXT_PUBLIC_BENEFIT_PREVIEW: 'true',
+                            AWOOF_FIXTURE: JSON.stringify({ vendor, student, merchant: f.vendor, origin: f.origin,
+                                disclosure: f.disclosure, port: (server.address() as AddressInfo).port, privateKey: f.key }) },
+                    }).catch(() => { throw new Error('Connected benefit browser check failed. See web test-results.'); });
+                const row = await client.query(`SELECT count(*)::int AS total FROM preview_benefits b
+                    JOIN preview_offers o ON o.id=b.offer_id WHERE b.vendor_id=$1 AND o.purpose='student-discount'
+                    AND b.state='redeemed' AND b.voucher_subject IS NOT NULL AND NOT o.enabled`, [f.vendor]);
+                assert.equal(row.rows[0].total, 2);
+            }
+        } finally { server.close(); await db.close(); }
+        const quote = await run(flight, 'authorize', fare);
+        assert.equal(quote.payableKobo, 13200000);
+        assert.deepEqual(await run(flight, 'authorize', fare), quote);
+        await assert.rejects(run(flight, 'authorize', { ...fare, grossKobo: 16000000 }));
+        const paid = { eventId: randomUUID(), amountKobo: 13200000 };
+        await assert.rejects(run(flight, 'redeem', { ...paid, amountKobo: 1 }));
+        assert.equal((await run(flight, 'redeem', paid)).state, 'redeemed');
+        assert.equal((await run(flight, 'redeem', paid)).applied, false);
+        const part = { eventId: randomUUID(), amountKobo: 200000 };
+        assert.equal((await run(flight, 'refund', part)).refundedKobo, 200000);
+        assert.equal((await run(flight, 'refund', part)).applied, false);
+        await assert.rejects(run(flight, 'refund', { ...part, amountKobo: 900 }));
+        await assert.rejects(run(flight, 'refund', { ...paid, eventId: randomUUID() }));
+        assert.equal((await run(flight, 'refund', { eventId: randomUUID(), amountKobo: 13000000 })).state, 'refunded');
+        await assert.rejects(run(flight, 'redeem'));
+        const fixed = await make({ mode: 'discount', fixedKobo: 3000 });
+        assert.equal((await run(fixed, 'authorize', { ...fare, eligibleKobo: 1000 })).payableKobo, 14999000);
+        assert.equal((await run(fixed, 'cancel')).state, 'cancelled');
+        await assert.rejects(run(fixed, 'redeem'));
+        const expired = await make({ mode: 'discount', bps: 5000, capKobo: 100 });
+        await assert.rejects(run(expired, 'authorize', { ...fare, quoteUntil: new Date(0).toISOString() }));
+        assert.equal((await run(expired, 'authorize', fare)).payableKobo, 14999900);
+        const voucher = await make({ mode: 'voucher' });
+        await run(voucher, 'authorize');
+        const attempts = await Promise.all([run(voucher, 'redeem'), run(voucher, 'redeem')]);
+        assert.equal(attempts.filter(r => r.applied).length, 1);
+        const duplicate = await make({ mode: 'voucher' }, voucher.offerId);
+        await assert.rejects(run(duplicate, 'authorize'), /duplicate benefit/);
+        assert.throws(() => benefitCommand.parse({ ...flight, action: 'authorize', ...fare, currency: 'USD' }));
+        assert.throws(() => benefitCommand.parse({ ...flight, action: 'authorize', ...fare, eligibleKobo: 15000001 }));
+        assert.throws(() => benefitCommand.parse({ ...flight, action: 'authorize', ...fare, passenger: 'extra' }));
+        const access = await make({ mode: 'entitlement', days: 7 });
+        assert.equal((await run(access, 'authorize')).state, 'active');
+        assert.equal((await run(access, 'status')).state, 'active');
+        const renewal = await make({}, access.offerId);
+        await assert.rejects(run(renewal, 'authorize'));
+        await client.query('UPDATE preview_benefits SET expires_at=now() WHERE reference=$1', [access.reference]);
+        assert.equal((await run(access, 'status')).state, 'expired');
+        assert.equal((await run(renewal, 'authorize')).state, 'active');
+        const verify = await make({ mode: 'verify' });
+        assert.equal((await run(verify, 'status')).state, 'eligible');
+        await assert.rejects(run(verify, 'authorize'));
+        await inTransaction(client, () => withdrawConsent(client, f.student, f.disclosure));
+        await assert.rejects(run(renewal, 'status'));
+        await assert.rejects(run(expired, 'redeem'));
+        assert.equal((await run(flight, 'status')).state, 'refunded');
+        assert.equal((await client.query('SELECT stock FROM products WHERE id=$1', [f.product])).rows[0].stock, 4);
+    } finally {
+        if (previous === undefined) delete process.env.AWOOF_BENEFIT_PREVIEW;
+        else process.env.AWOOF_BENEFIT_PREVIEW = previous;
+        client.release();
+        await pool.end();
+    }
 });

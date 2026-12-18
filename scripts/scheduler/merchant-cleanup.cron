@@ -1,0 +1,6 @@
+# Template only, not installed by CI. Confirm the checkout path and deploy account.
+# Linux per-user crontab. Install only after a successful manual run and an alert delivery test.
+# Use the existing monitored cron destination. An independent monitor must also run
+# the check command, because cron cannot alert on its own outage.
+*/2 * * * * cd "$HOME/awoof" && flock -n "$HOME/.awoof-merchant-cleanup.lock" timeout 90s sh scripts/scheduler/merchant-cleanup.sh run
+*/5 * * * * cd "$HOME/awoof" && sh scripts/scheduler/merchant-cleanup.sh check

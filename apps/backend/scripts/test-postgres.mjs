@@ -120,6 +120,13 @@ try {
     // This budget covers the entire sequential suite, not an individual test.
     // The expanded suite approaches two minutes locally and exceeds it on CI;
     // retain a finite ceiling while allowing for shared-runner variability.
+    if (process.argv.includes('--benefit-browser')) {
+        if (mode.label !== 'source') throw new Error('Benefit browser tests require the source runner');
+        const target = mode.testArgs.find(arg => basename(arg) === 'product-claim.integration.ts');
+        if (!target) throw new Error('Missing product-claim integration tests');
+        mode.testArgs = ['--test', '--test-concurrency=1', target];
+        childEnvironment.AWOOF_TEST_BENEFIT_BROWSER = '1';
+    }
     const result = spawnSync(mode.runner, mode.testArgs, { cwd: backendRoot, encoding: 'utf8', timeout: 300_000, env: childEnvironment });
     process.stdout.write(result.stdout || '');
     process.stderr.write(result.stderr || '');

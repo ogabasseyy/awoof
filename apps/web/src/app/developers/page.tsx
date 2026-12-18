@@ -143,6 +143,25 @@ npm --prefix examples/merchant-integration test`}</pre>
             ))}
           </ul>
         </section>
+        <section id="industry-benefits" aria-labelledby="industry-title" className="space-y-4">
+          <h2 id="industry-title" className="text-2xl font-extrabold tracking-tight">Benefits beyond retail</h2>
+          <p className="font-semibold text-amber-900">Synthetic tests only. This preview is unavailable in production.</p>
+          <p>Keep bookings, inventory and payments in your own system. Choose a benefit for each offer.</p>
+          <dl className="space-y-3 leading-relaxed">
+            {[
+              ['Eligibility check', 'Check current enrolment and consent without reserving a product.'],
+              ['Discount', 'Apply a fixed amount or a capped percentage to the eligible subtotal. A 15% discount on a ₦120,000 fare plus ₦30,000 in excluded fees leaves ₦132,000 to pay.'],
+              ['Voucher', 'Reserve one voucher per student per offer. Fulfil only on the first successful redemption.'],
+              ['Time-limited access', 'Check access again before delivering a service. A student can lose eligibility before the end date.'],
+            ].map(([title, detail]) => (
+              <div key={title}>
+                <dt className="font-bold text-slate-900">{title}</dt>
+                <dd className="text-slate-600">{detail}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>Recording a redemption does not confirm payment or issue a ticket. The merchant handles charges and refunds.</p>
+        </section>
         <nav aria-label="Developer next steps" className="flex flex-col gap-3 pt-2 sm:flex-row">
           <Link
             href="/vendor/integration"
