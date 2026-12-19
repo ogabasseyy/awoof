@@ -1,0 +1,50 @@
+.page { max-width: 80rem; padding: 0 clamp(1.25rem,3vw,2rem) 5rem; margin: auto; color: var(--public-ink); }
+.page :is(h1,h2,h3) { font-weight: 800; line-height: 1.1; letter-spacing: -.03em; text-wrap: balance; }
+.page h2 { font-size: clamp(1.65rem,3vw,2.6rem); }
+.page p { margin-top: .85rem; color: #465774; line-height: 1.65; max-width: 43rem; }
+.page a { color: #2046c9; display: inline-flex; gap: .5rem; align-items: center; min-height: 44px; font-size: .94rem; font-weight: 700; }
+.page a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.label { display: block; font: 700 .74rem/1.4 ui-monospace,monospace; letter-spacing: .12em; text-transform: uppercase; color: #244ee7; margin-bottom: 1rem; }
+.hero,.process,.resources { display: grid; align-items: center; gap: clamp(2rem,6vw,6rem); padding-block: clamp(2.75rem,6vw,5rem); }
+.hero h1 { font-size: clamp(2.85rem,5vw,4.15rem); line-height: 1.03; letter-spacing: -.043em; word-spacing:.045em; }
+.hero em { display:block; font-style: normal; color: var(--public-blue); }
+.hero p { font-size: 1.14rem; max-width: 31rem; margin: 1.4rem 0 1.8rem; }
+.actions { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem 1.4rem; }
+.actions a:first-child { border-radius: 2rem; background: var(--public-blue); color: white; padding: .9rem 1.35rem; }
+.actions a:first-child:hover { background:#1739bb; text-decoration:none; }
+.art { display:grid; place-items:center; padding:3rem 1.25rem; background:repeating-radial-gradient(ellipse at 90% 120%, transparent 0 11px,#ffffff26 12px 13px,transparent 14px 19px), var(--public-blue); border-radius: 1.8rem; overflow:hidden; }
+.ticket { position:relative; width:min(90%,19rem); padding:1.6rem 1.4rem; background:white; transform:rotate(-5deg); border-radius:12px; box-shadow:0 18px 30px #0b246a55; }
+.ticket figcaption,.ticket dl div,.item { display:flex; justify-content:space-between; align-items:center; }
+.ticket figcaption { font: bold .74rem ui-monospace,monospace; text-transform:uppercase; }
+.ticket figcaption span { color:#57658a; }
+.item { justify-content:flex-start; gap:1rem; font-weight:bold; padding:1.35rem 0; }
+.item svg { background:#e6edfd; padding:10px; border-radius:14px; color:#244ee7; }
+.item small { display:block; font-weight:400; color:#526181; }
+.ticket dl div { font-size:.9rem; margin:.5rem 0; font-variant-numeric:tabular-nums; }
+.ticket dl div:nth-child(2) { color:#17664a; }
+.ticket dl div:last-child { margin-top:1rem; padding-top:1rem; border-top:2px dashed var(--public-line); font-size:1.1rem; font-weight:800; }
+.stamp { position:absolute; right:-12%; top:15%; transform:rotate(16deg); background:var(--public-accent); border-radius:50%; width:5rem; aspect-ratio:1; display:grid; align-content:center; justify-items:center; font-weight:800; font-size:.9rem; }
+.barcode { height:1.65rem; margin-top:1.35rem; background:repeating-linear-gradient(90deg,#172e68 0 2px,transparent 2px 5px,#172e68 5px 6px,transparent 6px 8px,#172e68 8px 12px,transparent 12px 17px); }
+.process { align-items:start; border-top:1px solid var(--public-line); }
+.process a,.resources a { margin-top:.75rem; }
+.process ol { counter-reset:step; }
+.process li { counter-increment:step; position:relative; padding:0 0 1.6rem 3.6rem; }
+.process li:last-child { padding-bottom:0; }
+.process li::before { content:counter(step,decimal-leading-zero); position:absolute; left:0; top:-.25rem; display:grid; place-items:center; width:2.6rem; height:2.6rem; color:#2146c5; font:bold .9rem monospace; background:var(--public-tint-1); border-radius:50%; }
+.process h3 { font-size:1.25rem; }
+.process li p { margin-top:.5rem; }
+.account,.schools { display:flex; flex-wrap:wrap; justify-content:space-between; gap:1.5rem; background:var(--public-tint-1); padding:clamp(1.4rem,4vw,3rem); border-radius:1.4rem; }
+.resources { align-items:start; }
+.resources h2,.account h2,.schools h2 { font-size:1.65rem; }
+.resources nav { display:grid; }
+.schools { justify-content:flex-start; background:var(--public-tint-3); }
+@media(min-width: 900px) {
+  .hero { grid-template-columns: 1.15fr 1fr; }
+  .process { grid-template-columns: 2fr 3fr; }
+  .resources { grid-template-columns: 1fr 1fr; }
+}
+@media(max-width: 450px) {
+  .ticket { width:95%; padding:1.2rem .9rem; }
+  .stamp { width:4rem; right:-7%; top:-10%; font-size:.76rem; }
+  .ticket figcaption span { display:none; }
+}

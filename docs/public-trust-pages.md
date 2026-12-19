@@ -251,3 +251,7 @@ Partner implementation team. Expired presentation digests are now cleared by the
 ### Merchant walkthrough · 19 December 2026
 
 Partner implementation team owns /partner and /developers. The sample checkout, fixed callback, fee example and review queue follow examples/merchant-integration/{README.md,server.js,setup.js}. The connected test request uses the existing monitored support mailbox. apps/web/tests/browser/public-partner.spec.ts covers navigation, mobile layout, labels and the request destination. No new data collection or changes to merchant terms. Release verification requires checking the public downloads against the deployed revision. Connected test approval, enrollment authority, provider reconciliation and production sign-off remain separate.
+
+### Merchant page design · 19 December 2026
+
+Partner implementation team owns the /partner illustrative receipt and /developers section navigation and copy controls. The example applies a ₦200 discount to a sample ₦1,000 cable to match the ₦800 demo in examples/merchant-integration/simulator.js. No actual offer is advertised. Widget restrictions remain under /developers#widget-pilot. Account and legal links remain on /partner. See apps/web/tests/browser/public-partner.spec.ts for link, responsive navigation, clipboard and pilot checks. No API, terms, activation or data-sharing changes. Deployment of this design is pending.

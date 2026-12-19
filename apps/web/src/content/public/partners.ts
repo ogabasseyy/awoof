@@ -1,26 +1,22 @@
 export const partnerIntro =
-  'Offer student benefits with eligibility handled: students consent, Awoof verifies, and your business defines the benefit.';
+  'You set the discount and keep control of checkout. Awoof checks student eligibility with permission. Try the demo without an account or payment.';
 
 export const merchantSteps = [
   {
-    title: 'Create your business account',
-    body: 'Register as a vendor and sign in to your dashboard. Your account holds your offers, your integration settings, and your reporting.',
+    title: 'Set the offer terms',
+    body: 'Create a business account, list your offer and agree on the student price. Keep your integration key on your server.',
   },
   {
-    title: 'Configure integration and offers',
-    body: 'Generate a private server key in vendor integration and keep it on your backend — never in a browser. List your offers and set their terms; you decide the benefit.',
+    title: 'Ask for student approval',
+    body: 'The student signs in and approves a check for your business. Live discounts require an approved source of current enrollment. A school login alone is insufficient.',
   },
   {
-    title: 'Students consent and verify',
-    body: 'A signed-in student approves a check for your business and purpose. Awoof issues a short-lived code for your backend only.',
+    title: 'Apply the student price',
+    body: 'Your server exchanges a short-lived code for a receipt. Match it to the order and price before applying the discount. The receipt excludes contact details and documents.',
   },
   {
-    title: 'Your server exchanges and applies the benefit',
-    body: 'Exchange the code for an eligibility receipt with your server key, then apply your own benefit. The receipt says eligible, which check passed, which institution it came from, the evidence time and expiry, and the campaign and purpose bound to the code — referenced by receipt ID under a merchant-scoped pseudonym, with no student contact details or documents.',
-  },
-  {
-    title: 'Report on redemptions',
-    body: 'Track orders and analytics from your dashboard. Receipts are history: replays return the committed receipt, never a fresh authorization.',
+    title: 'Report the sale',
+    body: 'Confirm payment, report the order once and track it in your dashboard. Reconcile refunds with your payment provider.',
   },
 ];
 
@@ -31,7 +27,7 @@ export const universityBody = [
 ];
 
 export const developerIntro =
-  'Build a checkout-bound student benefit with hosted consent, a merchant backend and transaction reporting. This guide describes source contracts; deployment and merchant/provider activation require separate validation. The hosted widget remains a controlled synthetic-account pilot; this guide does not indicate live merchant or enrollment activation.';
+  'Add a student price to your checkout. Try a local order first, then connect your server to Awoof for eligibility checks and transaction reporting.';
 
 export const developerPilotSteps = [
   {

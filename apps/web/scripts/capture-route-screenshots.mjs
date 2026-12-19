@@ -21,8 +21,8 @@ const ROUTES = [
   { path: '/trust', slug: 'trust', h1: 'Security and trust' },
   { path: '/help', slug: 'help', h1: 'Help with verification' },
   { path: '/contact', slug: 'contact', h1: 'Contact Awoof' },
-  { path: '/partner', slug: 'partner', h1: 'Student verification for partners' },
-  { path: '/developers', slug: 'developers', h1: 'Developer integration guide' },
+  { path: '/partner', slug: 'partner', h1: 'Offer a better price' },
+  { path: '/developers', slug: 'developers', h1: 'Developer guide' },
 ];
 
 async function waitForServer(url, timeoutMs) {
