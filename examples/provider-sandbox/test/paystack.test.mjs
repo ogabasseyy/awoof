@@ -164,3 +164,31 @@ test('when list omits domain, confirm only matching names via test subaccount de
   assert.deepEqual(await (await wrong.connect()).candidates(), [])
   assert.equal(candidate({ ...account, currency: 'USD' }), false)
 })
+
+test('a matching 6% allocation does not prove a flat ₦600 instruction', () => {
+  const a = { ...attempt, run: 'split', code }
+  const data = { ...charge, metadata: { ...charge.metadata, run: 'split' } }
+  const shares = { subaccounts: [{ subaccount_code: code, amount: 60000 }] }
+  const row = { subaccount_code: code, share: 60000 }
+  const flat = { type: 'flat', subaccounts: [row] }
+  for (const [formula, expected] of [
+    [undefined, 'unverified'],
+    [{ type: 'flat' }, 'unverified'],
+    [{ type: 'percentage', subaccounts: [{ ...row, share: 6 }] }, 'mismatch'],
+    [{ ...flat, subaccounts: [{ ...row, share: 59999 }] }, 'mismatch'],
+    [{ ...flat, subaccounts: [{ ...row, subaccount_code: 'ACCT_other123' }] }, 'mismatch'],
+    [{ ...flat, subaccounts: [row, row] }, 'mismatch'],
+    [flat, 'observed'],
+  ]) {
+    const result = evaluate(a, { ...data, split: { formula, shares } })
+    assert.equal(result.flatInstruction, expected)
+    assert.equal(result.allocation, 'observed')
+    assert.equal(result.settlement, 'unverified')
+    assert.equal(result.payoutAllowed, false)
+  }
+  const instructionOnly = evaluate(a, { ...data, split: { formula: flat } })
+  assert.equal(instructionOnly.flatInstruction, 'observed')
+  assert.equal(instructionOnly.allocation, 'unverified')
+  assert.equal(evaluate(attempt, { ...charge, split: { formula: flat } }).allocation, 'mismatch')
+  assert.equal(evaluate(a, { ...data, split: { shares: { subaccounts: [null] } } }).allocation, 'mismatch')
+})

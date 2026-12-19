@@ -49,3 +49,31 @@ test('one local return route per checkout checks reference and provider before s
   assert(!text.includes(reference))
   assert.equal(reports.at(-1).payment, 'verified')
 })
+
+test('the split receipt separates the observed amount from a conflicting provider formula', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'awoof-local-split-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let callback
+  const client = {
+    async initialize(attempt, url) {
+      callback = url + '?reference=' + attempt.reference
+      return 'https://checkout.paystack.com/test'
+    },
+    async verify() {
+      return {
+        run: 'split',
+        payment: 'verified',
+        chargedMinor: 1025381,
+        grossMinor: 1000000,
+        allocation: 'observed',
+        flatInstruction: 'mismatch',
+      }
+    },
+  }
+  const session = await startOnce(client, join(dir, 'attempt'), 'split', 'ACCT_test123', () => {})
+  t.after(() => session.close())
+  const text = await (await fetch(callback)).text()
+  assert.match(text, /Split allocation · Observed/)
+  assert.match(text, /Flat split instruction · Mismatch/)
+  assert.doesNotMatch(text, /ACCT_test123/)
+})

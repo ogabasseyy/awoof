@@ -28,6 +28,18 @@ function checkAttempt({ reference, run, code }) {
   )
 }
 
+// At ₦10,000 a default 6% split also produces ₦600. Check the instruction separately.
+function flatInstruction(formula, code) {
+  if (!formula?.type) return 'unverified'
+  if (formula.type !== 'flat') return 'mismatch'
+  const rows = formula.subaccounts
+  if (!Array.isArray(rows) || !rows.length) return 'unverified'
+  if (rows.length !== 1) return 'mismatch'
+  const row = rows[0]
+  if (!row?.subaccount_code || row.share == null) return 'unverified'
+  return row.subaccount_code === code && row.share === allocation ? 'observed' : 'mismatch'
+}
+
 export function evaluate(attempt, data) {
   checkAttempt(attempt)
   const { reference, run, code } = attempt
@@ -39,6 +51,7 @@ export function evaluate(attempt, data) {
     run,
     payment: 'unverified',
     allocation: 'unverified',
+    flatInstruction: run === 'split' ? 'unverified' : 'not_requested',
     settlement: 'unverified',
     payoutAllowed: false,
   }
@@ -56,14 +69,20 @@ export function evaluate(attempt, data) {
   result.grossMinor = gross
   result.chargedMinor = data.amount
   const rows = data.split?.shares?.subaccounts
+  const formula = data.split?.formula
+  if (run === 'split') result.flatInstruction = flatInstruction(formula, code)
   if (run === 'baseline') {
     result.allocation =
-      rows?.length || data.subaccount?.subaccount_code || data.split?.split_code
+      rows?.length ||
+      data.subaccount?.subaccount_code ||
+      data.split?.split_code ||
+      formula?.type ||
+      formula?.subaccounts?.length
         ? 'mismatch'
         : 'not_requested'
   } else if (Array.isArray(rows) && rows.length) {
     result.allocation =
-      rows.length === 1 && rows[0].subaccount_code === code && rows[0].amount === allocation
+      rows.length === 1 && rows[0]?.subaccount_code === code && rows[0].amount === allocation
         ? 'observed'
         : 'mismatch'
   }

@@ -4,6 +4,12 @@ import { once } from 'node:events'
 
 function receipt(result) {
   const fmt = new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' })
+  const labels = {
+    not_requested: 'Not requested',
+    unverified: 'Unverified',
+    observed: 'Observed',
+    mismatch: 'Mismatch — review required',
+  }
   const verified = result.payment === 'verified'
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,7 +21,8 @@ main{background:white;border-radius:1rem;padding:2rem}strong{color:#204dd2}h1{li
 ${
   verified
     ? `<p>Order · ${fmt.format(result.grossMinor / 100)}<br>Checkout total · ${fmt.format(result.chargedMinor / 100)}</p>
-<p>Split allocation · ${{ not_requested: 'Not requested', unverified: 'Unverified', observed: 'Observed', mismatch: 'Mismatch — review required' }[result.allocation]}</p>`
+<p>Split allocation · ${labels[result.allocation]}</p>
+${result.run === 'split' ? `<p>Flat split instruction · ${labels[result.flatInstruction]}</p>` : ''}`
     : '<p>Refresh to check again. Do not repeat the payment.</p>'
 }
 <p>No real money moved. Settlement and cashback payout remain unverified.</p></main></html>`
