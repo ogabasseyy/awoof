@@ -10,9 +10,10 @@ test('partner page covers merchants and universities honestly', async ({ page })
   await page.goto('/partner');
   await expect(page.locator('main h1')).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'For universities', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Vendor register' })).toHaveAttribute('href', '/auth/vendor/register');
-  await expect(page.getByRole('link', { name: 'Vendor sign in' })).toHaveAttribute('href', '/auth/vendor/login');
-  await expect(page.locator('main').getByText(/widget verification is unavailable/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Create a business account' })).toHaveAttribute('href', '/auth/vendor/register');
+  await expect(page.getByRole('link', { name: 'Sign in to your dashboard' })).toHaveAttribute('href', '/auth/vendor/login');
+  await expect(page.locator('main').getByText(/widget verification is unavailable/i)).toHaveCount(0);
+  await expect(page.getByText('Example checkout')).toBeVisible();
   await expect(page.locator('main').getByText(/thousands of verified|guaranteed|case stud/i)).toHaveCount(0);
 });
 
@@ -100,6 +101,7 @@ for (const width of [360, 768, 1440]) {
     const commands = page.locator('pre[aria-label="Local synthetic merchant commands"]');
     await commands.focus();
     await expect(commands).toBeFocused();
+    if (width < 1024) await page.getByRole('button', { name: 'On this page' }).click();
     await page.getByRole('navigation', { name: 'Guide sections' }).getByRole('link', { name: 'Partner connection options' }).click();
     await expect(page).toHaveURL(/#connections$/);
     await expect(page.getByRole('heading', { name: 'Choose a partner connection' })).toBeVisible();
@@ -131,4 +133,25 @@ test('a merchant can move from a demo to a connected test request on mobile', as
   await expect(page.getByText(/The simulator returns a JSON error/)).toContainText('409');
   await expect(page.locator('#checkout-checks')).toContainText('81219');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('mobile developers can navigate and copy the sandbox command', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/developers');
+  await page.getByRole('button', { name: 'Copy sandbox command' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm --prefix examples/merchant-integration run sandbox');
+  await page.getByRole('button', { name: 'On this page' }).click();
+  await page.getByRole('link', { name: 'Report a transaction', exact: true }).click();
+  await expect(page).toHaveURL(/#dev-section-2$/);
+  await expect(page.locator('#dev-section-2')).toBeInViewport();
+});
+
+test('developers can copy the complete claim request', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/developers#dev-section-0');
+  const section = page.getByRole('region', { name: '1. Create a protected claim session' });
+  const request = await section.locator('pre').first().innerText();
+  await section.getByRole('button', { name: 'Copy request' }).click({ timeout: 3000 });
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(request);
 });
