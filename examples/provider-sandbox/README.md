@@ -1,0 +1,59 @@
+# Awoof provider sandbox · PR 1
+
+Private contract rehearsal and separate Paystack Test experiment. No application endpoint, public SDK, live student verification, provider dashboard switch or payout is deployed by this package. The provider owns merchant permissions, funding and its internal allocations. Awoof receives only the purchase and reward information it needs.
+
+## Offline run
+
+From this directory, use Node 24.2.0 or later. No credentials are needed.
+
+```sh
+npm ci --ignore-scripts
+npm test
+node contract.mjs > openapi.json
+npm run demo -- --synthetic
+```
+
+The generated OpenAPI 3.1 file targets a reserved invalid host under `/api/provider/v1`. The 15 request and response pairs are in [fixtures.mjs](fixtures.mjs). They are independent, fixed-clock examples. The tests validate fixtures against the contract, including required path, query and idempotency fields. The simulator uses injected in-process responses and its own disposable balance. It has no listening API or persistence. It stops at pending. Do not use its fixture IDs, nonce, dates or idempotency keys for an actual integration.
+
+| Capability | Synthetic reserve | Synthetic prefund | Synthetic travel | Paystack Test probe |
+|---|---|---|---|---|
+| Delegated merchant and pre-payment claim | Fixture | Fixture | Fixture | Unavailable |
+| Purchase and attempt linkage | Fixture | Fixture | Fixture | Test reference and metadata |
+| Campaign funding | Hold | Allocated prefund | Hold | No guarantee |
+| Eligible basis | Total | Total | Total or itemised | Order amount only |
+| Fulfilment feed | No | No | Declared | No |
+| Settlement, refund and dispute events | Contract | Contract | Contract | Unverified |
+| Student payouts | Disabled | Disabled | Disabled | Disabled |
+
+Only the reserve and prefund profiles participate in the scripted rehearsal. The travel profile is for capability negotiation. A missing capability blocks that offer. The collection provider need not operate the payout rail. To add a new provider, declare its evidenced capabilities and implement the transport and evidence mapping outside the rewards engine. Never infer authority over a submerchant from the ability to accept payments.
+
+### Proposed server exchange
+
+1. Activate a business and outlet under a provider mandate. Verify the liable sponsor, scope, acceptance and expiry before granting spend. Scope configuration updates by expected campaign version. Pause new offers independently of reconciliation.
+2. Bind the hosted claim to an approved return origin, purpose, browser state and purchase. Only current enrolment plus consent can establish eligibility. Sign-in alone is insufficient. Exchange the one-use code on the provider server.
+3. Quote the order revision in integer kobo. Use an item basis only with independent evidence. For the synthetic ₦10,000 order the reward is ₦500 and the fee is 20% of that reward, or ₦100. Secure the ₦600 cost before commit. Charge the original amount only after a valid commitment. The offline comparison assumes a ₦250 merchant-paid fee. The provider's actual fee bearer may differ.
+4. Require authenticated provider credentials per environment and connection. Mutations need a stable idempotency key per operation and intent. On lost responses, retry identical data with the same key or recover by purchase and attempt. Conflicting payloads fail. Do not initiate another payment on uncertainty.
+5. Sign payment, settlement, fulfilment and adjustment notifications under an agreed provider profile. Bind each source event to a known attempt and original economic effect. HTTP 202 means accepted for processing. Read current state separately. Reconcile independently before release. No event handler, authenticated server, durable journal or fulfilment logic is implemented in PR 1.
+
+The draft error response carries a reason and retryability. Distinguish refusal and outages. Never substitute an ordinary charge silently. Subsequent work must enforce cross-field, time, authority, budget, replay and consent invariants transactionally. JSON schemas alone cannot enforce those rules.
+
+## Optional Ogabassey Test feasibility run
+
+Use an isolated shell with **test credentials only** on the same Mac as the browser. No production environment import, no webhook changes and no real bank data. Keep all operator input, attempt files and checkout links out of Git and logs. The CLI never runs from the application or CI.
+
+- Set `AWOOF_PROVIDER_TEST=ogabassey-test` and inject `OGABASSEY_PAYSTACK_TEST_KEY` from the approved test environment. Use `OGABASSEY_QA_REFERENCE` for the known prior synthetic ₦812.19 charge in the private staging record. Its reference is deliberately outside this repository. Preflight reads back that exact test transaction, amount, currency and success or reversal state. The operator must use the trusted reference for the intended integration. Any mismatch stops the run.
+- Run `node paystack-cli.mjs check`. It only counts exact active NGN test names Awoof and Awoof Digital Services. A match is a candidate, never permission to use it. Confirm the specific code with the owner. A zero count cannot rule out alternative names.
+- Use an empty private directory for one run. Initialise **once**, open the printed hosted checkout locally and confirm the intended business and TEST label before selecting Paystack's synthetic Success option. The local return page listens only on 127.0.0.1 for up to 15 minutes and independently verifies the charge. If interrupted, use the saved file for read-only verification.
+
+```sh
+umask 077
+run_dir=$(mktemp -d)
+node paystack-cli.mjs baseline "$run_dir/baseline.attempt.json"
+node paystack-cli.mjs verify "$run_dir/baseline.attempt.json"
+```
+
+- For a separate approved allocation test only, inject `APPROVED_AWOOF_TEST_SUBACCOUNT` for the same integration. Run `node paystack-cli.mjs split "$run_dir/split.attempt.json"`. Use the same file with `verify`. The probe checks active beneficiary, name, currency, code and test domain, then requests a flat 60,000 kobo split at initialisation. Never create or substitute a beneficiary automatically.
+- The attempt file is created exclusively before initialisation. A timeout leaves it in place. Reconcile the existing reference with the operator if verification is unavailable. Do not replace the file, change its name or start a new charge to recover an uncertain one.
+- Inspect the safe result. A verified payment requires a matching test reference, currency, successful status, binding metadata and exact original amount. Any customer surcharge must match the processor fee exactly. Allocation is observed only when the returned share matches the intended beneficiary and amount. A 6% default split also yields ₦600 on this order. Check `flatInstruction` separately. Only an explicit flat formula for the single approved beneficiary with a 60,000 kobo share counts as observed. A different formula is a mismatch even if the allocation matches. Missing evidence remains unverified. No payment report proves settlement, withdrawal or permission to distribute rewards.
+
+Reference material · [Paystack test mode](https://support.paystack.com/en/articles/2129922), [transactions](https://paystack.com/docs/api/transaction/), [subaccounts](https://paystack.com/docs/api/subaccount/), [dynamic splits](https://paystack.com/docs/payments/multi-split-payments/).
