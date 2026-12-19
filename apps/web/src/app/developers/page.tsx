@@ -28,9 +28,10 @@ export default function DevelopersPage() {
         <section aria-labelledby="quickstart">
           <h2 id="quickstart" className="text-2xl font-extrabold tracking-tight">Test a student checkout</h2>
           <ol className="mt-3 list-decimal space-y-2 pl-5 leading-relaxed text-slate-700">
-            <li>Download and extract the starter below. Use Node 24. No account or payment keys are needed for the local demo.</li>
-            <li>Run the sandbox command and open <code>http://127.0.0.1:4100</code>. Start a checkout, choose eligible and simulate payment. Repeat with ineligible and expired students.</li>
-            <li>For a connected test, arrange an approved test merchant, offer, checkout origin and enrollment fixture with Awoof. Follow the hosted checkout guide below. The optional widget is a separate pilot.</li>
+            <li>Use Node 24 and a new empty directory. Download and extract the starter, keeping both packages and examples together. Run the commands below from that directory. No registration, keys or package installation are needed.</li>
+            <li>Open <code>http://127.0.0.1:4100</code> and select <strong>Start student checkout</strong>. Keep the simulator on localhost:4200 so the two sites have separate cookies.</li>
+            <li>Choose eligible, submit and select <strong>Simulate payment and report</strong>. Resume the checkout to see the same order. Start fresh checkouts for ineligible and expired. Neither should allow payment.</li>
+            <li>Stop both servers with Ctrl+C. This only simulates eligibility and payment. <Link className="underline" href="#connected-test">Arrange a connected test</Link> before using a provider.</li>
           </ol>
         </section>
         <nav aria-label="Guide sections" className="flex flex-wrap gap-x-5 gap-y-3 text-sm font-semibold text-[#3858bb]">
@@ -47,12 +48,35 @@ npm --prefix examples/merchant-integration run sandbox
 # In a separate terminal, run the tests
 npm --prefix packages/partner-sdk test
 npm --prefix examples/merchant-integration test`}</pre>
-          <p className="mt-3 leading-relaxed text-slate-600">For the real-backend test mode, configure AWOOF_API_ORIGIN, AWOOF_WEB_ORIGIN, AWOOF_PRIVATE_KEY, AWOOF_PRODUCT_ID, AWOOF_VENDOR_ID, AWOOF_EXPECTED_PURPOSE, MERCHANT_ORIGIN (HTTPS), STUDENT_PRICE_KOBO and PAYMENT_GATEWAY as described in the starter README. For the hosted claim flow, AWOOF_EXPECTED_PURPOSE must be Student discount claim — the exact consent wording the claim page records; the reference rejects receipts with any other purpose. AWOOF_API_ORIGIN is the HTTPS API origin without /api or another path; AWOOF_WEB_ORIGIN is the HTTPS hosted web origin. For independent Paystack test payments, MERCHANT_PAYSTACK_TEST_SECRET stays on your merchant server; the Awoof operator separately configures PAYSTACK_MERCHANT_SECRET_KEYS. Use only the provider test environment for this example. For independent merchant test payments, the reference renders a test-only payment-email form and initializes the test charge from its server with MERCHANT_PAYSTACK_TEST_SECRET; after payment, the merchant verifies the exact order before reporting. For platform Paystack or merchant-attested reporting, set REFERENCE_REPORT_SECRET (at least 32 characters) and call its server-authenticated POST /payments/report; never expose that endpoint credential to the browser. For independent merchant test payments, the reference also receives signed events at /webhooks/paystack, verifies raw bytes and requeries the trusted test transaction. Follow the README for the exact server-only report payload.</p>
-          <p className="mt-3 leading-relaxed text-slate-600">Report the quoted student price in kobo. If Paystack adds a customer fee, verify that the requested amount matches the quote and the extra charge exactly matches the provider fee. Reconcile any discrepancy before fulfilment. Do not charge again.</p>
           <nav aria-label="Merchant downloads" className="mt-4 flex flex-wrap gap-4">
             <a href="/developers/merchant-starter.tar.gz" className="min-h-[44px] inline-flex items-center font-semibold text-[#3858bb] underline">Download merchant starter</a>
             <a href="/developers/merchant-api.json" className="min-h-[44px] inline-flex items-center font-semibold text-[#3858bb] underline">Download merchant OpenAPI</a>
           </nav>
+          <a className="inline-flex min-h-[44px] items-center underline" href="/developers/integration-artifacts.json">Check download hashes against the release manifest</a>
+        </section>
+        <section id="connected-test" aria-labelledby="connected-title" className="scroll-mt-24 space-y-4 leading-relaxed">
+          <h2 id="connected-title" className="text-2xl font-extrabold">Connect your test checkout</h2>
+          <p>Send your business name, test origin, one product, student price in kobo, payment route and reconciliation contact. For example, a shop selling a case for ₦800 could request checkout.example.com over HTTPS, 80000 kobo and Paystack test mode. Leave out credentials and student information.</p>
+          <a href="mailto:support@awoof.tech?subject=Merchant%20sandbox%20request" className="inline-flex min-h-[44px] items-center font-bold text-blue-800 underline">Request a connected test</a>
+          <p>Before connecting, confirm approval of the exact HTTPS origin and fixed callback <code>/awoof/student-claim</code>. Ask Awoof for the test API and web origins, vendor and product IDs, a secure key handoff and test accounts with known enrollment outcomes. Use the hosted checkout flow below. The widget is a separate optional pilot.</p>
+          <details>
+            <summary className="cursor-pointer py-3 font-bold">Configure the merchant server</summary>
+            <p>Disable AWOOF_SYNTHETIC. Set MERCHANT_ORIGIN, AWOOF_API_ORIGIN (no /api), AWOOF_WEB_ORIGIN, AWOOF_PRIVATE_KEY, AWOOF_VENDOR_ID, AWOOF_PRODUCT_ID, STUDENT_PRICE_KOBO and PAYMENT_GATEWAY using the starter README. Set AWOOF_EXPECTED_PURPOSE to exactly <code>Student discount claim</code>.</p>
+            <p className="mt-3">For paystack_merchant, set MERCHANT_PAYSTACK_TEST_SECRET on the server and confirm Awoof has configured PAYSTACK_MERCHANT_SECRET_KEYS separately. Use a test payment email and direct signed events to /webhooks/paystack. Verify the transaction independently. For paystack or other, use a server-only REFERENCE_REPORT_SECRET of at least 32 characters and the POST /payments/report payload in the README.</p>
+          </details>
+          <pre tabIndex={0} aria-label="Connected test commands" className="overflow-x-auto rounded-xl bg-slate-900 p-4 text-sm text-white">{`npm --prefix examples/merchant-integration run check-setup
+npm --prefix examples/merchant-integration start`}</pre>
+          <p>The first command only checks local settings. Expose the sample through your approved HTTPS test origin. Test consent and the return to the same cart before attempting a test payment.</p>
+        </section>
+        <section id="checkout-checks" aria-labelledby="checks-title" className="scroll-mt-24 space-y-3 leading-relaxed">
+          <h2 id="checks-title" className="text-2xl font-extrabold">When to stop or retry</h2>
+          <ul className="list-disc space-y-3 pl-5">
+            <li><strong>Missing approval or changed cart.</strong> Check the receipt against the session, purpose, product, currency and server price. Stop on an expired authorization or mismatch. Start a new claim before accepting payment.</li>
+            <li><strong>Price difference.</strong> Report the quoted student price in kobo. For a quote of 80000 and a Paystack charge of 81219, verify requested_amount is 80000 and fees is 1219. If the merchant absorbs fees, expect 80000 charged. Reconcile any unexplained difference before fulfilment. Do not charge again.</li>
+            <li><strong>Report timed out.</strong> Keep the payment reference and retry the identical report. Confirm a duplicate callback or webhook produces only one order and one fulfilment.</li>
+            <li><strong>Refund or dispute.</strong> Assign a payments owner to reconcile provider events against your order ledger. The sample queues these for review and does not issue refunds.</li>
+          </ul>
+          <p>The sample handles one active checkout per browser in a single process. Before launch, test separate carts, durable storage, restart recovery and refund handling. Agree on retention, support, commercial terms and an approved enrollment source with Awoof. A passing demo does not grant live access.</p>
         </section>
         {developerGuideSections.map((section) => (
           <section key={section.id} id={section.id} aria-labelledby={`${section.id}-heading`} className="scroll-mt-24">

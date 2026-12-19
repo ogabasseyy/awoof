@@ -115,3 +115,19 @@ test('merchant quickstart leads with checkout and separates the optional widget'
   await expect(page.locator('main')).toContainText('15 minutes');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
+
+test('a merchant can move from a demo to a connected test request on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await installSyntheticApi(page);
+  await page.goto('/partner');
+  const demo = page.getByRole('link', { name: 'Try a sample checkout' });
+  await expect(demo).toHaveAttribute('href', '/developers#quickstart');
+  await demo.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/developers#quickstart$/);
+  await expect(page.getByLabel('Local synthetic merchant commands')).toContainText('run sandbox');
+  await expect(page.locator('#connected-test')).toContainText('run check-setup');
+  await expect(page.getByRole('link', { name: 'Request a connected test' })).toHaveAttribute('href', /^mailto:support@awoof\.tech\?/);
+  await expect(page.locator('#checkout-checks')).toContainText('81219');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
