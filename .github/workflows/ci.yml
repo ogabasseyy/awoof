@@ -70,6 +70,12 @@ jobs:
         working-directory: apps/backend
         run: npm run test:scripts
 
+      - name: Test private provider contract and offline Paystack fixtures
+        working-directory: examples/provider-sandbox
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
       - name: Test partner SDK, merchant starter and public asset safeguards
         run: |
           npm --prefix packages/partner-sdk test

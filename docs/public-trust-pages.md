@@ -255,3 +255,7 @@ Partner implementation team owns /partner and /developers. The sample checkout, 
 ### Merchant page design · 19 December 2026
 
 Partner implementation team owns the /partner illustrative receipt and /developers section navigation and copy controls. The example applies a ₦200 discount to a sample ₦1,000 cable to match the ₦800 demo in examples/merchant-integration/simulator.js. No actual offer is advertised. Widget restrictions remain under /developers#widget-pilot. Account and legal links remain on /partner. See apps/web/tests/browser/public-partner.spec.ts for link, responsive navigation, clipboard and pilot checks. No API, terms, activation or data-sharing changes. Deployment of this design is pending.
+
+## Provider rewards contract · private engineering preview
+
+The [provider sandbox](../examples/provider-sandbox/README.md) documents an offline contract and an optional standalone Paystack Test probe. The proposed provider routes are unmounted. There is no public dashboard toggle, activated merchant, student payout, wallet or new student data flow. The public retail guide, widget guidance, partner SDK, benefit preview and merchant OpenAPI remain unchanged. Before any provider activation, review merchant authority, consent, current enrolment, settlement and reversal evidence, privacy, retention and fee terms. Update the claim register and affected public pages with actual deployment evidence.
