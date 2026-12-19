@@ -57,3 +57,21 @@ node paystack-cli.mjs verify "$run_dir/baseline.attempt.json"
 - Inspect the safe result. A verified payment requires a matching test reference, currency, successful status, binding metadata and exact original amount. Any customer surcharge must match the processor fee exactly. Allocation is observed only when the returned share matches the intended beneficiary and amount. A 6% default split also yields ₦600 on this order. Check `flatInstruction` separately. Only an explicit flat formula for the single approved beneficiary with a 60,000 kobo share counts as observed. A different formula is a mismatch even if the allocation matches. Missing evidence remains unverified. No payment report proves settlement, withdrawal or permission to distribute rewards.
 
 Reference material · [Paystack test mode](https://support.paystack.com/en/articles/2129922), [transactions](https://paystack.com/docs/api/transaction/), [subaccounts](https://paystack.com/docs/api/subaccount/), [dynamic splits](https://paystack.com/docs/payments/multi-split-payments/).
+
+## PostgreSQL reward lifecycle rehearsal
+
+The standalone demo above ends at pending. To continue through reconciliation and a simulated transfer, install the backend dependencies and local PostgreSQL binaries, then run from the repository root as an unprivileged user:
+
+```sh
+cd apps/backend
+node scripts/test-postgres.mjs --reward-lifecycle
+```
+
+This creates and removes a disposable loopback database. No provider keys are needed. [The fixture bridge](reward-postgres.mjs) passes reserve and prefund checkouts into the [internal ledger](../../apps/backend/src/services/rewards/ledger.ts). It assumes the synthetic mandate, enrolment decision, consent, quote and hold have already been approved. Never feed unverified notifications to this interface.
+
+- Commit the terms once per merchant purchase. Use integer kobo, UTC epoch milliseconds, stable connection-scoped event and economic references, and monotonically increasing source versions. The test uses a sponsor-paid payout fee and a configurable wait from charge or fulfilment.
+- Match a verified charge and independent funding evidence. A split alone cannot release cashback. Supply a complete scoped allocation statement with its control total to `batch`. A standalone allocation seals a one-line statement. Replay a multi-line statement in full. Use a new batch for additional funding and the original line identity for a reversal.
+- Pending refunds and disputes freeze release. Final adjustments reprice the remaining eligible amount, applying the cap again. For a ₦10,000 order with ₦600 allocated and ₦4,000 returned, the ledger records ₦300 cashback, ₦60 commission and ₦240 sponsor credit. Late overpayments create a recovery balance. There is no automatic debit.
+- The serial worker reserves liquidity including fees before dispatch. Uncertain attempts use reference lookup only. A crash before sending may leave a reservation needing operator review. Failures and reversals assume the synthetic rail restores the full fee and principal. Call `reconcile` on a later reversal notification for a previously successful transfer. Inspect review states and unresolved IDs before any manual remediation.
+
+Only the tests start the worker. Real statement ingestion, payout credentials, live refund initiation and automatic bank transfers remain outside this rehearsal.

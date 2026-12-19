@@ -1,0 +1,347 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import type { Pool, PoolClient } from 'pg';
+import {
+    commitment,
+    evidence,
+    effect,
+    project,
+    transition,
+    type Order,
+    type Evidence,
+    type Transfer,
+} from './policy.js';
+
+export interface Instruction {
+    pool: string;
+    reference: string;
+    recipient: string;
+    currency: 'NGN';
+    amount: number;
+    fee: number;
+}
+export type Receipt = Instruction & { status: Transfer['status'] };
+export interface Rail {
+    mode: 'synthetic';
+    pool: string;
+    send(instruction: Readonly<Instruction>): Promise<void>;
+    lookup(instruction: Readonly<Instruction>): Promise<Receipt | undefined>;
+}
+type Projection = ReturnType<typeof project>;
+type Row = { id: string; terms: Order; blocked: boolean; projection: Partial<Projection> };
+type Sent = Transfer & { reference: string };
+
+async function locked(c: PoolClient, id: string) {
+    const result = await c.query<Row>('SELECT * FROM reward_test_orders WHERE id=$1 FOR UPDATE', [id]);
+    if (!result.rows[0]) throw Error('Unknown commitment');
+    return result.rows[0];
+}
+async function outbox(c: PoolClient, id: string) {
+    return (
+        await c.query<Sent>(
+            'SELECT reference,amount::float8,fee::float8,status FROM reward_test_outbox WHERE reward_id=$1',
+            [id],
+        )
+    ).rows[0];
+}
+function instruction(order: Order, sent: Sent): Instruction {
+    return Object.freeze({
+        reference: sent.reference,
+        recipient: order.recipient,
+        pool: order.pool,
+        currency: order.currency,
+        amount: sent.amount,
+        fee: sent.fee,
+    });
+}
+
+async function refresh(c: PoolClient, row: Row, now: number) {
+    const effects = await c.query<{ evidence: Evidence }>(
+        'SELECT evidence FROM reward_test_effects WHERE reward_id=$1',
+        [row.id],
+    );
+    const next = project(
+        row.terms,
+        effects.rows.map((r) => r.evidence),
+        now,
+        row.blocked,
+        await outbox(c, row.id),
+    );
+    const delta = Object.entries(next.balances)
+        .map(([account, value]) => ({
+            account,
+            amount: value - (row.projection.balances?.[account as keyof Projection['balances']] ?? 0),
+        }))
+        .filter((line) => line.amount !== 0);
+    if (
+        delta.some((line) => !Number.isSafeInteger(line.amount)) ||
+        delta.reduce((n, line) => n + line.amount, 0) !== 0
+    )
+        throw Error('Unbalanced posting');
+    if (delta.length)
+        await c.query(
+            `INSERT INTO reward_test_journal(reward_id,entry,account,amount)
+        SELECT $1,$2,account,amount FROM jsonb_to_recordset($3::jsonb) AS x(account text,amount bigint)`,
+            [row.id, randomUUID(), JSON.stringify(delta)],
+        );
+    if (!isDeepStrictEqual(row.projection, next)) {
+        await c.query('UPDATE reward_test_orders SET projection=$2,blocked=$3 WHERE id=$1', [
+            row.id,
+            next,
+            next.blocked,
+        ]);
+        row.projection = next;
+        row.blocked = next.blocked;
+    }
+    return next;
+}
+
+// Private synthetic boundary. Accept only adapter-verified, scoped evidence, never raw HTTP notifications.
+export class RewardLedger {
+    constructor(
+        private readonly db: Pool,
+        private readonly clock: () => number = Date.now,
+    ) {}
+    private async tx<T>(fn: (c: PoolClient) => Promise<T>) {
+        const c = await this.db.connect();
+        try {
+            await c.query('BEGIN');
+            const result = await fn(c);
+            await c.query('COMMIT');
+            return result;
+        } catch (error) {
+            await c.query('ROLLBACK');
+            throw error;
+        } finally {
+            c.release();
+        }
+    }
+
+    async commit(input: unknown) {
+        const o = commitment.parse(input);
+        return this.tx(async (c) => {
+            await c.query(
+                'INSERT INTO reward_test_orders (id,pool,terms) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+                [randomUUID(), o.pool, o],
+            );
+            const found = await c.query<Row>(
+                `SELECT * FROM reward_test_orders WHERE terms->>'merchant'=$1
+                AND terms->>'purchaseRef'=$2 FOR UPDATE`,
+                [o.merchant, o.purchaseRef],
+            );
+            const row = found.rows[0];
+            if (!row || !isDeepStrictEqual(row.terms, o)) throw Error('Conflicting commitment');
+            await refresh(c, row, this.clock());
+            return row.id;
+        });
+    }
+
+    async accept(input: unknown) {
+        const e = evidence.parse(input);
+        if (e.type === 'settlement' && e.action === 'allocate') return this.batch(e.amountMinor, [e]);
+        return this.tx((c) => this.record(c, e));
+    }
+
+    // One immutable statement, already scoped to this integration by the evidence adapter.
+    async batch(total: number, input: unknown[]) {
+        if (!Number.isSafeInteger(total) || total <= 0 || !input.length || input.length > 1000)
+            throw Error('Invalid statement');
+        const lines = input.map((raw) => {
+            const e = evidence.parse(raw);
+            if (e.type !== 'settlement' || e.action !== 'allocate') throw Error('Expected allocations');
+            return e;
+        });
+        const first = lines[0]!;
+        if (
+            lines.some((e) => e.connectionId !== first.connectionId || e.batchRef !== first.batchRef) ||
+            new Set(lines.map((e) => e.lineRef)).size !== lines.length ||
+            new Set(lines.map((e) => e.eventId)).size !== lines.length ||
+            lines.reduce((sum, e) => sum + e.amountMinor, 0) !== total
+        )
+            throw Error('Statement does not balance');
+        lines.sort((a, b) => a.attemptRef.localeCompare(b.attemptRef) || a.lineRef.localeCompare(b.lineRef));
+        const manifest = lines.map((e) => [e.lineRef, e.attemptRef, e.holdRef, e.amountMinor]);
+        return this.tx(async (c) => {
+            const key = [first.connectionId, first.batchRef];
+            await c.query('INSERT INTO reward_test_batches VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [
+                ...key,
+                JSON.stringify(manifest),
+            ]);
+            const stored = await c.query(
+                'SELECT manifest FROM reward_test_batches WHERE connection=$1 AND batch=$2',
+                key,
+            );
+            if (!isDeepStrictEqual(stored.rows[0].manifest, manifest)) throw Error('Statement changed');
+            const results: Projection[] = [];
+            for (const line of lines) results.push(await this.record(c, line));
+            return results;
+        });
+    }
+
+    private async record(c: PoolClient, e: Evidence) {
+        const result = await c.query<Row>(
+            `SELECT * FROM reward_test_orders WHERE terms->>'connectionId'=$1
+                AND terms->>'attemptRef'=$2 FOR UPDATE`,
+            [e.connectionId, e.attemptRef],
+        );
+        const row = result.rows[0];
+        if (
+            !row ||
+            row.terms.purchaseRef !== e.purchaseRef ||
+            ('paymentRef' in e && e.paymentRef !== row.terms.paymentRef) ||
+            (e.type === 'settlement' && e.funding !== row.terms.policy.funding) ||
+            ('holdRef' in e && e.holdRef !== row.terms.holdRef)
+        )
+            throw Error('Evidence scope mismatch');
+        const now = this.clock();
+        if (e.occurredAt > now) throw Error('Future evidence');
+        const eventKey = [e.connectionId, e.eventId];
+        const insert = await c.query(
+            'INSERT INTO reward_test_events VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+            [...eventKey, row.id, e],
+        );
+        if (!insert.rowCount) {
+            const prior = await c.query(
+                'SELECT evidence FROM reward_test_events WHERE connection=$1 AND event_id=$2',
+                eventKey,
+            );
+            if (!isDeepStrictEqual(prior.rows[0].evidence, e)) row.blocked = true;
+            return refresh(c, row, now);
+        }
+        const key = [e.connectionId, effect(e)];
+        const added = await c.query(
+            'INSERT INTO reward_test_effects VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+            [...key, row.id, e],
+        );
+        if (!added.rowCount) {
+            const old = (
+                await c.query(`SELECT * FROM reward_test_effects WHERE connection=$1 AND effect=$2`, key)
+            ).rows[0];
+            const change = old.reward_id === row.id ? transition(old.evidence, e) : 'conflict';
+            if (change === 'conflict') row.blocked = true;
+            if (change === 'update')
+                await c.query(
+                    'UPDATE reward_test_effects SET evidence=$3 WHERE connection=$1 AND effect=$2',
+                    [...key, e],
+                );
+        }
+        return refresh(c, row, now);
+    }
+
+    // Serial sweeps. A lost transfer response stays in the outbox for status lookup only.
+    async run(rail: Rail, signal: AbortSignal, intervalMs = 30000, onUnresolved?: (ids: string[]) => void) {
+        if (!Number.isSafeInteger(intervalMs) || intervalMs < 10 || intervalMs > 2147483647)
+            throw Error('Invalid interval');
+        while (!signal.aborted) {
+            const unresolved = await this.tick(rail);
+            if (unresolved.length) onUnresolved?.(unresolved);
+            try {
+                await delay(intervalMs, undefined, { signal });
+            } catch (error) {
+                if (!signal.aborted) throw error;
+            }
+        }
+    }
+
+    async inspect(id: string) {
+        return this.tx(async (c) => refresh(c, await locked(c, id), this.clock()));
+    }
+
+    // Reservation is the dispatch boundary. Only the transaction that created the row can send.
+    private async reserve(id: string, rail: Rail) {
+        return this.tx(async (c) => {
+            const row = await locked(c, id);
+            const o = row.terms;
+            if (o.pool !== rail.pool || rail.mode !== 'synthetic') throw Error('Wrong payout rail');
+            await c.query('UPDATE reward_test_orders SET last_scan=clock_timestamp() WHERE id=$1', [id]);
+            const next = await refresh(c, row, this.clock());
+            if (next.balances.reserved > 0) return 'lookup' as const;
+            if (next.state !== 'available') return;
+            const cost = next.cashback + o.feeMinor;
+            const held = await c.query(
+                `UPDATE reward_test_pools SET available=available-$2
+                WHERE id=$1 AND NOT paused AND available>=$2`,
+                [o.pool, cost],
+            );
+            if (!held.rowCount) return;
+            const reference = randomUUID();
+            await c.query(`INSERT INTO reward_test_outbox VALUES ($1,$2,$3,$4,'processing')`, [
+                id,
+                reference,
+                next.cashback,
+                o.feeMinor,
+            ]);
+            await refresh(c, row, this.clock());
+            return instruction(o, {
+                reference,
+                status: 'processing',
+                amount: next.cashback,
+                fee: o.feeMinor,
+            });
+        });
+    }
+
+    async reconcile(id: string, rail: Rail) {
+        const expected = await this.tx(async (c) => {
+            const row = await locked(c, id);
+            if (row.terms.pool !== rail.pool || rail.mode !== 'synthetic') throw Error('Wrong payout rail');
+            const sent = await outbox(c, id);
+            if (sent && ['processing', 'success'].includes(sent.status)) return instruction(row.terms, sent);
+            return undefined;
+        });
+        if (!expected) return;
+        const receipt = await rail.lookup(expected);
+        if (!receipt) return;
+        const { status, ...identity } = receipt;
+        return this.tx(async (c) => {
+            const row = await locked(c, id);
+            const sent = await outbox(c, id);
+            if (!sent || sent.reference !== expected.reference) throw Error('Unknown payout');
+            if (
+                (sent.status === 'success' && status === 'failed') ||
+                !isDeepStrictEqual(identity, expected) ||
+                !['processing', 'success', 'failed', 'reversed'].includes(status)
+            ) {
+                row.blocked = true;
+            } else if (
+                (sent.status === 'processing' && status !== 'processing') ||
+                (sent.status === 'success' && status === 'reversed')
+            ) {
+                await c.query('UPDATE reward_test_outbox SET status=$2 WHERE reward_id=$1', [id, status]);
+                if (status === 'failed' || status === 'reversed')
+                    await c.query('UPDATE reward_test_pools SET available=available+$2 WHERE id=$1', [
+                        row.terms.pool,
+                        sent.amount + sent.fee,
+                    ]);
+            }
+            return refresh(c, row, this.clock());
+        });
+    }
+
+    async tick(rail: Rail) {
+        if (rail.mode !== 'synthetic') throw Error('Synthetic payouts only');
+        const due = await this.db.query<{ id: string }>(
+            `SELECT o.id FROM reward_test_orders o
+            LEFT JOIN reward_test_outbox p ON p.reward_id=o.id
+            WHERE o.pool=$1 AND (p.status='processing' OR
+                (p.status IS NULL AND NOT o.blocked AND o.projection->>'state' IN ('pending','available')))
+            ORDER BY last_scan NULLS FIRST,o.id LIMIT 100`,
+            [rail.pool],
+        );
+        const unresolved: string[] = [];
+        for (const { id } of due.rows) {
+            const item = await this.reserve(id, rail);
+            try {
+                if (!item) continue;
+                if (item !== 'lookup') await rail.send(item);
+                const result = await this.reconcile(id, rail);
+                if (!result || result.balances.reserved || result.state === 'review') unresolved.push(id);
+            } catch {
+                // The next sweep only queries the stable reference. Never retry a send on a timeout.
+                unresolved.push(id);
+            }
+        }
+        return unresolved;
+    }
+}

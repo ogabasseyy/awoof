@@ -259,3 +259,7 @@ Partner implementation team owns the /partner illustrative receipt and /develope
 ## Provider rewards contract · private engineering preview
 
 The [provider sandbox](../examples/provider-sandbox/README.md) documents an offline contract and an optional standalone Paystack Test probe. The proposed provider routes are unmounted. There is no public dashboard toggle, activated merchant, student payout, wallet or new student data flow. The public retail guide, widget guidance, partner SDK, benefit preview and merchant OpenAPI remain unchanged. Before any provider activation, review merchant authority, consent, current enrolment, settlement and reversal evidence, privacy, retention and fee terms. Update the claim register and affected public pages with actual deployment evidence.
+
+### Private settlement lifecycle · 2026-12-19
+
+Owner — Partner implementation team. The [sandbox guide](../examples/provider-sandbox/README.md) covers the [fixture bridge](../examples/provider-sandbox/reward-postgres.mjs) and [PostgreSQL lifecycle tests](../apps/backend/src/testing/postgres/reward-lifecycle.integration.ts). Migration 092 adds isolated synthetic tables. The worker runs only in tests. No public route, student data collection, merchant activation or bank payout is introduced. Public trust, partner, privacy, help and developer pages remain unchanged. Deployment and live settlement, fee, reversal and operational approval evidence remain outstanding.

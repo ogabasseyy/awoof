@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { createTestPool } from './test-database.js';
+import { RewardLedger, type Instruction, type Rail, type Receipt } from '../../services/rewards/ledger.js';
+
+async function setup(t: import('node:test').TestContext, liquidity = 51000) {
+    const db = createTestPool();
+    t.after(() => db.end());
+    const pool = randomUUID();
+    const at = Date.parse('2027-01-15T12:00:00Z');
+    let now = at;
+    const order = {
+        merchant: randomUUID(),
+        connectionId: randomUUID(),
+        purchaseRef: 'order',
+        attemptRef: 'attempt',
+        holdRef: 'hold',
+        paymentRef: 'pay',
+        recipient: randomUUID(),
+        pool,
+        currency: 'NGN',
+        policy: {
+            rewardBps: 500,
+            commissionOnRewardBps: 2000,
+            capMinor: 50000,
+            waitingSeconds: 604800,
+            release: 'elapsed',
+            funding: 'reserve',
+        },
+        eligibleMinor: 1000000,
+        grossMinor: 1000000,
+        surchargeMinor: 25381,
+        feeMinor: 1000,
+        chargeUntil: at + 300000,
+        fundingRequiredMinor: 60000,
+    };
+    const engine = () => new RewardLedger(db, () => now);
+    const ledger = engine();
+    await db.query('INSERT INTO reward_test_pools (id,available) VALUES ($1,$2)', [pool, liquidity]);
+    const sent: Instruction[] = [];
+    const receipts = new Map<string, Receipt>();
+    const rail: Rail = {
+        mode: 'synthetic',
+        pool,
+        async send(i) {
+            sent.push(i);
+            receipts.set(i.reference, { ...i, status: 'success' });
+        },
+        async lookup(i) {
+            return receipts.get(i.reference);
+        },
+    };
+    const scope = { connectionId: order.connectionId, purchaseRef: 'order', attemptRef: 'attempt' };
+    const event = (e: object) => ({
+        ...scope,
+        eventId: randomUUID(),
+        sourceVersion: 1,
+        occurredAt: at,
+        currency: 'NGN',
+        ...e,
+    });
+    const pay = event({ type: 'charge', paymentRef: 'pay', chargedMinor: 1025381 });
+    const fund = event({
+        type: 'settlement',
+        funding: 'reserve',
+        holdRef: 'hold',
+        batchRef: 'batch',
+        lineRef: '1',
+        amountMinor: 60000,
+        action: 'allocate',
+    });
+    const refund = (status: string, sourceVersion = 1) =>
+        event({
+            type: 'adjustment',
+            kind: 'refund',
+            status,
+            sourceVersion,
+            adjustmentRef: 'adjust',
+            paymentRef: 'pay',
+            amountMinor: 400000,
+            eligibleAdjustmentMinor: 400000,
+        });
+    const advance = () => {
+        now += 604800000;
+    };
+    return { db, pool, order, engine, ledger, rail, receipts, sent, pay, fund, event, refund, advance };
+}
+
+test('verified split, partial settlement, pending refund, repricing and exactly one automatic release', async (t) => {
+    const { db, order, engine, ledger, rail, sent, pay, fund, event, refund, advance } = await setup(t);
+    const id = await ledger.commit(order);
+    assert.equal(await ledger.commit(order), id);
+    await ledger.accept({ ...fund, amountMinor: 30000 });
+    await ledger.accept(pay);
+    await ledger.accept(pay);
+    await ledger.accept({ ...pay, eventId: randomUUID() });
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    advance();
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    await ledger.accept(refund('pending'));
+    await ledger.accept({
+        ...fund,
+        eventId: randomUUID(),
+        batchRef: 'batch2',
+        lineRef: '2',
+        amountMinor: 30000,
+    });
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    await ledger.accept(refund('processed', 2));
+    await ledger.accept(refund('pending'));
+    await ledger.accept(refund('processed', 2));
+    const state = await ledger.inspect(id);
+    assert.equal(state.cashback, 30000);
+    assert.equal(state.commission, 6000);
+    await Promise.all([ledger.tick(rail), engine().tick(rail)]);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.amount, 30000);
+    assert.equal((await ledger.inspect(id)).state, 'paid');
+    await ledger.accept({
+        ...refund('processed'),
+        adjustmentRef: 'rest',
+        amountMinor: 625381,
+        eligibleAdjustmentMinor: 600000,
+    });
+    const late = await ledger.inspect(id);
+    assert.equal(late.recovery, 30000);
+    assert.equal(late.commission, 0);
+    assert.equal(late.state, 'review');
+    await ledger.tick(rail);
+    assert.equal(sent.length, 1);
+    const journal = await db.query(
+        'SELECT sum(amount) balance,count(*) postings FROM reward_test_journal WHERE reward_id=$1',
+        [id],
+    );
+    assert.equal(Number(journal.rows[0].balance), 0);
+    assert(Number(journal.rows[0].postings) > 0);
+    await assert.rejects(ledger.accept(event({ ...pay, paymentRef: 'wrong' })));
+});
+
+test('uncertain transfer, refund while in flight, restart, then verified transfer reversal', async (t) => {
+    const { order, engine, ledger, rail, sent, receipts, pay, fund, refund, advance } = await setup(t);
+    const id = await ledger.commit(order);
+    await ledger.accept(pay);
+    await ledger.accept(fund);
+    advance();
+    await ledger.tick({
+        ...rail,
+        async send(i) {
+            sent.push(i);
+            throw Error('lost response');
+        },
+    });
+    assert.equal((await ledger.inspect(id)).state, 'processing');
+    await ledger.accept(refund('processed'));
+    assert.deepEqual(await engine().tick(rail), [id]);
+    assert.equal(sent.length, 1);
+    const i = sent[0]!;
+    receipts.set(i.reference, { ...i, status: 'success' });
+    await engine().tick(rail);
+    assert.equal((await ledger.inspect(id)).recovery, 20000);
+    receipts.set(i.reference, { ...i, status: 'reversed' });
+    await ledger.reconcile(id, rail);
+    const after = await ledger.inspect(id);
+    assert.equal(after.recovery, 0);
+    assert.equal(after.cashback, 30000);
+    assert.equal(after.state, 'review');
+    assert.equal(sent.length, 1);
+});
+
+test('automatic sweep, fulfilled prefund, out-of-order lines and settlement reversal', async (t) => {
+    const { order, ledger, rail, pay, fund: reserveLine, advance, sent, event } = await setup(t);
+    const fund = { ...reserveLine, funding: 'prefund' };
+    const id = await ledger.commit({
+        ...order,
+        policy: { ...order.policy, release: 'fulfilment', funding: 'prefund' },
+    });
+    await assert.rejects(ledger.accept(reserveLine));
+    const second = { ...fund, eventId: randomUUID(), lineRef: '2', amountMinor: 40000 };
+    const lines = [{ ...fund, amountMinor: 20000 }, second];
+    await assert.rejects(ledger.batch(59999, lines));
+    assert.equal((await ledger.inspect(id)).funded, 0);
+    await ledger.batch(60000, lines);
+    await ledger.batch(60000, lines);
+    await ledger.accept(pay);
+    advance();
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    await ledger.accept(
+        event({ type: 'fulfilment', action: 'fulfilled', occurredAt: pay.occurredAt + 604800000 }),
+    );
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    await ledger.accept({ ...second, eventId: randomUUID(), action: 'reverse', sourceVersion: 2 });
+    await ledger.batch(
+        60000,
+        lines.map((line) => ({ ...line, eventId: randomUUID() })),
+    );
+    advance();
+    await ledger.tick(rail);
+    assert.equal((await ledger.inspect(id)).funded, 20000);
+    assert.equal(sent.length, 0);
+    await ledger.accept({ ...second, eventId: randomUUID(), batchRef: 'batch2', lineRef: '3' });
+    const stop = new AbortController();
+    const worker = ledger.run(rail, stop.signal, 10);
+    try {
+        for (let n = 0; n < 100 && !sent.length; n++) await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+        stop.abort();
+        await worker;
+    }
+    assert.equal((await ledger.inspect(id)).state, 'paid');
+    assert.equal(sent.length, 1);
+});
+
+test('one shared balance covers only one concurrent payout including sponsor fee, even after restart', async (t) => {
+    const { db, order, ledger, engine, rail, pay, fund, advance, sent, pool } = await setup(t);
+    const first = await ledger.commit(order);
+    const other = { ...order, connectionId: randomUUID(), purchaseRef: 'order2' };
+    await assert.rejects(ledger.commit({ ...other, purchaseRef: order.purchaseRef }));
+    await ledger.commit(other);
+    await ledger.accept(pay);
+    await ledger.accept(fund);
+    const scope = { connectionId: other.connectionId, purchaseRef: other.purchaseRef };
+    await ledger.accept({ ...pay, ...scope });
+    await ledger.accept({ ...fund, ...scope });
+    advance();
+    await db.query('UPDATE reward_test_pools SET paused=true WHERE id=$1', [pool]);
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    await db.query('UPDATE reward_test_pools SET paused=false WHERE id=$1', [pool]);
+    await Promise.all([ledger.tick(rail), engine().tick(rail)]);
+    assert.equal(sent.length, 1);
+    assert.equal(
+        Number(
+            (await db.query('SELECT available FROM reward_test_pools WHERE id=$1', [pool])).rows[0].available,
+        ),
+        0,
+    );
+    await assert.rejects(ledger.reconcile(first, { ...rail, pool: randomUUID() }));
+});
+
+test('pending or lost disputes, failed refund, cumulative cap, late charge and wrong beneficiary', async (t) => {
+    const { order, ledger, rail, pay, fund, advance, sent, refund } = await setup(t);
+    const id = await ledger.commit({
+        ...order,
+        policy: { ...order.policy, capMinor: 30000 },
+        fundingRequiredMinor: 36000,
+    });
+    await ledger.accept(pay);
+    await ledger.accept({ ...fund, amountMinor: 36000 });
+    advance();
+    await ledger.accept(refund('pending'));
+    await ledger.accept(refund('failed', 2));
+    await ledger.accept({ ...refund('pending'), kind: 'dispute', adjustmentRef: 'd' });
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    await ledger.accept({ ...refund('lost', 2), kind: 'dispute', adjustmentRef: 'd' });
+    assert.equal((await ledger.inspect(id)).cashback, 30000);
+    await ledger.tick({
+        ...rail,
+        async lookup(i) {
+            return { ...i, recipient: 'wrong', status: 'success' };
+        },
+    });
+    assert.equal((await ledger.inspect(id)).state, 'review');
+    assert.equal(sent.length, 1);
+    const next = await setup(t);
+    const late = await next.ledger.commit({ ...next.order, chargeUntil: pay.occurredAt - 1 });
+    await next.ledger.accept(next.pay);
+    assert.equal((await next.ledger.inspect(late)).state, 'review');
+});
+
+test('duplicate economic lines, replay conflict, cross-order binding and full return cannot pay', async (t) => {
+    const { order, ledger, rail, pay, fund, advance, sent, refund } = await setup(t);
+    const id = await ledger.commit(order);
+    await ledger.accept(pay);
+    await ledger.accept(fund);
+    await ledger.accept({ ...fund, eventId: randomUUID() });
+    assert.equal((await ledger.inspect(id)).funded, 60000);
+    await assert.rejects(ledger.accept({ ...fund, holdRef: 'wrong' }));
+    await ledger.accept({ ...refund('processed'), amountMinor: 1025381, eligibleAdjustmentMinor: 1000000 });
+    assert.equal((await ledger.inspect(id)).state, 'reversed');
+    await assert.rejects(ledger.accept({ ...fund, amountMinor: 1 }));
+    await ledger.accept({ ...pay, chargedMinor: 1 });
+    assert.equal((await ledger.inspect(id)).state, 'review');
+    advance();
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+});
+
+test('failed transfer restores fee and principal exactly once and requires review', async (t) => {
+    const { order, ledger, rail, pay, fund, advance, sent, db, pool } = await setup(t);
+    const id = await ledger.commit(order);
+    await ledger.accept(pay);
+    await ledger.accept(fund);
+    advance();
+    const failing: Rail = {
+        ...rail,
+        async lookup(i) {
+            return { ...i, status: 'failed' };
+        },
+    };
+    await ledger.tick(failing);
+    await ledger.reconcile(id, failing);
+    await ledger.tick(failing);
+    assert.equal((await ledger.inspect(id)).state, 'review');
+    assert.equal(sent.length, 1);
+    assert.equal(
+        Number(
+            (await db.query('SELECT available FROM reward_test_pools WHERE id=$1', [pool])).rows[0].available,
+        ),
+        51000,
+    );
+});
+
+test('overlapping lost dispute and refund cannot trigger a payout', async (t) => {
+    const { order, ledger, rail, pay, fund, advance, sent, refund } = await setup(t);
+    const id = await ledger.commit(order);
+    await ledger.accept(pay);
+    await ledger.accept(fund);
+    await ledger.accept(refund('processed'));
+    await ledger.accept({ ...refund('lost'), kind: 'dispute', adjustmentRef: 'd' });
+    advance();
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    assert.equal((await ledger.inspect(id)).state, 'review');
+});
+
+test('sealed statement cannot receive extra lines via single-event delivery', async (t) => {
+    const { ledger, order, fund } = await setup(t);
+    const id = await ledger.commit(order);
+    await ledger.batch(30000, [{ ...fund, amountMinor: 30000 }]);
+    await assert.rejects(
+        ledger.accept({ ...fund, amountMinor: 30000, lineRef: 'extra', eventId: randomUUID() }),
+    );
+    assert.equal((await ledger.inspect(id)).funded, 30000);
+});
