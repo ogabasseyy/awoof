@@ -10,6 +10,16 @@ export default function PartnerPage() {
   return (
     <PublicPage title="Student verification for partners" intro={partnerIntro}>
       <div className="max-w-3xl space-y-10">
+        <section aria-labelledby="trial" className="rounded-2xl bg-blue-50 p-6">
+          <h2 id="trial" className="text-2xl font-extrabold">Start with one offer</h2>
+          <p className="mt-3 leading-relaxed">Want students to discover an offer? Start with a marketplace listing. To apply a student price in your own checkout, try the hosted eligibility check with sample orders first. The demo needs no account and takes no payment.</p>
+          <p className="mt-3 leading-relaxed">For example, choose one accessory, agree who funds the discount, set a redemption limit and decide how returns affect the offer. Your team controls pricing, payment and fulfilment. Measure paid orders after refunds against your usual sales and margin.</p>
+          <div className="mt-4 flex flex-wrap gap-x-6">
+            <Link href="/developers#quickstart" className="inline-flex min-h-[44px] items-center font-bold text-blue-800 underline">Try a sample checkout</Link>
+            <Link href="/developers#connected-test" className="inline-flex min-h-[44px] items-center font-bold text-blue-800 underline">Plan a connected test</Link>
+          </div>
+          <p className="mt-2 text-sm leading-relaxed">Registration alone does not activate a campaign. Live discounts require agreed terms, a tested checkout and an approved source of current enrollment. School sign-in alone cannot establish eligibility.</p>
+        </section>
         <section aria-labelledby="merchant-journey">
           <h2 id="merchant-journey" className="text-2xl font-extrabold tracking-tight text-slate-900">
             How partnering works

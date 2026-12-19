@@ -247,3 +247,7 @@ Partner implementation team. Development-only Checkout origins panel, signed-in 
 ### Merchant cleanup and CI follow-up · 18 December 2026
 
 Partner implementation team. Expired presentation digests are now cleared by the benefit cleanup command without deleting redemption evidence. Local evidence includes the product-claim PostgreSQL case and scheduler failure/freshness tests. The template has no automatic installation step. No deployed schedule, provider acceptance, retention promise, new public contact, eligibility grant or student-facing change is claimed. The developer guide still marks the sandbox unavailable in production. Release checks remain in the [cutover runbook](runbooks/student-benefit-cutover.md). No public policy text has changed.
+
+### Merchant walkthrough · 19 December 2026
+
+Partner implementation team owns /partner and /developers. The sample checkout, fixed callback, fee example and review queue follow examples/merchant-integration/{README.md,server.js,setup.js}. The connected test request uses the existing monitored support mailbox. apps/web/tests/browser/public-partner.spec.ts covers navigation, mobile layout, labels and the request destination. No new data collection or changes to merchant terms. Release verification requires checking the public downloads against the deployed revision. Connected test approval, enrollment authority, provider reconciliation and production sign-off remain separate.
