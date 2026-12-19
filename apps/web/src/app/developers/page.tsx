@@ -30,7 +30,8 @@ export default function DevelopersPage() {
           <ol className="mt-3 list-decimal space-y-2 pl-5 leading-relaxed text-slate-700">
             <li>Use Node 24 and a new empty directory. Download and extract the starter, keeping both packages and examples together. Run the commands below from that directory. No registration, keys or package installation are needed.</li>
             <li>Open <code>http://127.0.0.1:4100</code> and select <strong>Start student checkout</strong>. Keep the simulator on localhost:4200 so the two sites have separate cookies.</li>
-            <li>Choose eligible, submit and select <strong>Simulate payment and report</strong>. Resume the checkout to see the same order. Start fresh checkouts for ineligible and expired. Neither should allow payment.</li>
+            <li>Choose eligible, submit and select <strong>Simulate payment and report</strong>. Resume the checkout to see the same order. The demo uses a fixed ₦800 student price. Your store supplies the original price and calculates savings.</li>
+            <li>Start fresh checkouts for ineligible and expired. The simulator returns a JSON error (403 for ineligible, 409 for expired) without issuing a benefit. These choices simulate rejection and leave the checkout awaiting a claim. Selecting expired does not advance the session clock. Return to <code>http://127.0.0.1:4100</code> and select <strong>Start student checkout</strong> for each new case.</li>
             <li>Stop both servers with Ctrl+C. This only simulates eligibility and payment. <Link className="underline" href="#connected-test">Arrange a connected test</Link> before using a provider.</li>
           </ol>
         </section>

@@ -128,6 +128,7 @@ test('a merchant can move from a demo to a connected test request on mobile', as
   await expect(page.getByLabel('Local synthetic merchant commands')).toContainText('run sandbox');
   await expect(page.locator('#connected-test')).toContainText('run check-setup');
   await expect(page.getByRole('link', { name: 'Request a connected test' })).toHaveAttribute('href', /^mailto:support@awoof\.tech\?/);
+  await expect(page.getByText(/The simulator returns a JSON error/)).toContainText('409');
   await expect(page.locator('#checkout-checks')).toContainText('81219');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
