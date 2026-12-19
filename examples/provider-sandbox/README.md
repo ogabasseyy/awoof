@@ -4,7 +4,7 @@ Private contract rehearsal and separate Paystack Test experiment. No application
 
 ## Offline run
 
-From this directory, use Node 24. No credentials are needed.
+From this directory, use Node 24.2.0 or later. No credentials are needed.
 
 ```sh
 npm ci --ignore-scripts

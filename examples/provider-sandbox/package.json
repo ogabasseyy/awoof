@@ -2,7 +2,7 @@
   "name": "awoof-provider-sandbox",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=24.2.0" },
   "scripts": {
     "contract": "node contract.mjs",
     "demo": "node simulator.mjs",
