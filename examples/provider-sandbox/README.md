@@ -75,3 +75,13 @@ This creates and removes a disposable loopback database. No provider keys are ne
 - The serial worker stops between orders on cancellation. A sweep failure reports the pool ID and retries after the configured interval. The worker reserves liquidity including fees before dispatch. Uncertain attempts use reference lookup only. A crash before sending may leave a reservation needing operator review. Failures and reversals assume the synthetic rail restores the full fee and principal. Call `reconcile` on a later reversal notification for a previously successful transfer. Inspect review states and unresolved IDs before any manual remediation.
 
 Only the tests start the worker. Real statement ingestion, payout credentials, live refund initiation and automatic bank transfers remain outside this rehearsal.
+
+### Optional historical replay
+
+For a previously verified test transaction, supply only the following redacted summary as `AWOOF_TEST_REPLAY` to the disposable PostgreSQL command above. This fixed example also runs offline.
+
+```json
+{"domain":"test","currency":"NGN","gross":1000000,"surcharge":25381,"charged":1025381,"allocated":60000,"transfer":50000,"refunded":1025381,"status":"processed"}
+```
+
+The operator must independently match the test transaction, allocation, transfer and refund before reporting a provider-backed replay. Never pass keys, identifiers or raw responses. The rehearsal models a successful payout followed by a full refund, with a simulated settlement and zero simulated transfer fee. It expects a ₦500 recovery for review, zero commission and no second payout. It cannot confirm bank settlement or recover money.
