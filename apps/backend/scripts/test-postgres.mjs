@@ -127,6 +127,15 @@ try {
         mode.testArgs = ['--test', '--test-concurrency=1', target];
         childEnvironment.AWOOF_TEST_BENEFIT_BROWSER = '1';
     }
+    if (process.argv.includes('--reward-lifecycle')) {
+        if (mode.label !== 'source' || process.argv.includes('--benefit-browser')) throw new Error('Use the standalone source reward suite');
+        const target = mode.testArgs.find(arg => basename(arg) === 'reward-lifecycle.integration.ts');
+        if (!target) throw new Error('Missing reward lifecycle integration tests');
+        mode.testArgs = ['--test', '--test-concurrency=1', target];
+    }
+    if (mode.label === 'source' && !process.argv.includes('--benefit-browser')) {
+        mode.testArgs.push(join(backendRoot, '../../examples/provider-sandbox/reward-postgres.mjs'));
+    }
     const result = spawnSync(mode.runner, mode.testArgs, { cwd: backendRoot, encoding: 'utf8', timeout: 300_000, env: childEnvironment });
     process.stdout.write(result.stdout || '');
     process.stderr.write(result.stderr || '');
