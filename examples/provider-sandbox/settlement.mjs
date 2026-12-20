@@ -1,0 +1,180 @@
+import { createHash } from 'node:crypto'
+import { candidate } from './paystack.mjs'
+
+function requireMatch(condition) {
+  if (!condition) throw Error('Unverified sandbox evidence')
+}
+
+// The caller supplies an authenticated statement and the local commitment index.
+export async function ingest(ledger, statement, orders, occurredAt) {
+  const { connectionId, batchRef, totalMinor, currency, status, lines } = statement
+  requireMatch(status === 'settled' && currency === 'NGN' && lines.length > 0 && lines.length <= 1000)
+  const seen = new Set()
+  const allocations = lines.map(({ paymentRef, lineRef, amountMinor }) => {
+    const matches = orders.filter((o) => o.connectionId === connectionId && o.paymentRef === paymentRef)
+    requireMatch(
+      matches.length === 1 && !seen.has(lineRef) && Number.isSafeInteger(amountMinor) && amountMinor > 0,
+    )
+    seen.add(lineRef)
+    const { purchaseRef, attemptRef, holdRef, funding } = matches[0]
+    const eventId = createHash('sha256')
+      .update(JSON.stringify(['allocation', batchRef, lineRef]))
+      .digest('hex')
+    return {
+      type: 'settlement',
+      action: 'allocate',
+      connectionId,
+      purchaseRef,
+      attemptRef,
+      holdRef,
+      funding,
+      batchRef,
+      lineRef,
+      amountMinor,
+      currency,
+      occurredAt,
+      sourceVersion: 1,
+      eventId,
+    }
+  })
+  requireMatch(
+    Number.isSafeInteger(totalMinor) && allocations.reduce((sum, l) => sum + l.amountMinor, 0) === totalMinor,
+  )
+  return ledger.batch(totalMinor, allocations)
+}
+
+// Support only isolated, single-payment test subaccount batches. Never infer funding from a split.
+export function mapSettlement(batch, rows, expected) {
+  requireMatch(
+    batch.domain === 'test' &&
+      batch.status === 'success' &&
+      batch.currency === 'NGN' &&
+      Number.isSafeInteger(batch.id) &&
+      batch.effective_amount === expected.amountMinor &&
+      rows.length === 1,
+  )
+  const [tx] = rows
+  requireMatch(
+    tx.domain === 'test' &&
+      tx.status === 'success' &&
+      tx.currency === 'NGN' &&
+      tx.id === expected.id &&
+      tx.reference === expected.paymentRef &&
+      Number.isSafeInteger(tx.id),
+  )
+  return {
+    occurredAt: Date.parse(batch.updatedAt),
+    connectionId: expected.connectionId,
+    batchRef: String(batch.id),
+    currency: 'NGN',
+    status: 'settled',
+    totalMinor: batch.effective_amount,
+    lines: [{ paymentRef: tx.reference, lineRef: String(tx.id), amountMinor: batch.effective_amount }],
+  }
+}
+
+export function paystackTest({ key }) {
+  requireMatch(/^sk_test_[a-zA-Z0-9]{20,100}$/.test(key))
+  async function api(path, body) {
+    const response = await fetch('https://api.paystack.co' + path, {
+      method: body ? 'POST' : 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw Error('Paystack test HTTP ' + response.status)
+    const result = await response.json()
+    requireMatch(result.status === true)
+    return result
+  }
+  return {
+    async statements(code, expected) {
+      requireMatch(/^ACCT_[a-zA-Z0-9]+$/.test(code))
+      const { data: sub } = await api('/subaccount/' + code)
+      requireMatch(candidate(sub) && sub.subaccount_code === code && Number.isSafeInteger(sub.id))
+      const list = await api('/settlement?subaccount=' + sub.id + '&perPage=100')
+      requireMatch(Array.isArray(list.data) && list.meta?.total === list.data.length)
+      const matches = []
+      for (const batch of list.data) {
+        requireMatch(Number.isSafeInteger(batch.id))
+        if (batch.status !== 'success') continue
+        const rows = await api('/settlement/' + batch.id + '/transactions?perPage=100')
+        requireMatch(rows.meta?.total === rows.data.length)
+        if (rows.data.some((t) => t.reference === expected.paymentRef))
+          matches.push(mapSettlement(batch, rows.data, expected))
+      }
+      requireMatch(matches.length <= 1)
+      return matches
+    },
+    async rail(pool, recipient, claimOnce) {
+      requireMatch(/^RCP_[a-zA-Z0-9]+$/.test(recipient))
+      const { data: r } = await api('/transferrecipient/' + recipient)
+      requireMatch(
+        r.domain === 'test' &&
+          r.active &&
+          r.recipient_code === recipient &&
+          r.currency === 'NGN' &&
+          r.details.bank_code === '057' &&
+          r.details.account_number === '1000000001',
+      )
+      function check(i) {
+        requireMatch(
+          i.pool === pool &&
+            i.amount === 50000 &&
+            i.fee === 0 &&
+            i.currency === 'NGN' &&
+            i.recipient === recipient &&
+            /^[a-f0-9-]{36}$/.test(i.reference),
+        )
+      }
+      return {
+        mode: 'sandbox',
+        pool,
+        async send(i) {
+          check(i)
+          await claimOnce(i.reference)
+          await api('/transfer', {
+            source: 'balance',
+            amount: i.amount,
+            currency: i.currency,
+            recipient,
+            reference: i.reference,
+            reason: 'Awoof sandbox lifecycle only',
+          })
+        },
+        async lookup(i) {
+          check(i)
+          const { data: v } = await api('/transfer/verify/' + i.reference)
+          requireMatch(
+            v.domain === 'test' &&
+              v.reference === i.reference &&
+              v.amount === i.amount &&
+              v.currency === i.currency &&
+              v.recipient.recipient_code === recipient,
+          )
+          return {
+            ...i,
+            status: ['success', 'failed', 'reversed'].includes(v.status) ? v.status : 'processing',
+          }
+        },
+      }
+    },
+  }
+}
+
+// Pass an adapter-verified payment binding, including the exact beneficiary amount.
+export async function reconcileFunding(ledger, source, beneficiary, binding) {
+  const statements = await source.statements(beneficiary, binding)
+  if (!statements.length) return false
+  requireMatch(statements.length === 1)
+  const [statement] = statements
+  requireMatch(
+    Number.isSafeInteger(statement.occurredAt) &&
+      statement.occurredAt > 0 &&
+      statement.totalMinor === binding.amountMinor &&
+      statement.lines.length === 1,
+  )
+  await ingest(ledger, statement, [binding], statement.occurredAt)
+  return true
+}

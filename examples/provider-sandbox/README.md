@@ -85,3 +85,13 @@ For a previously verified test transaction, supply only the following redacted s
 ```
 
 The operator must independently match the test transaction, allocation, transfer and refund before reporting a provider-backed replay. Never pass keys, identifiers or raw responses. The rehearsal models a successful payout followed by a full refund, with a simulated settlement and zero simulated transfer fee. It expects a ₦500 recovery for review, zero commission and no second payout. It cannot confirm bank settlement or recover money.
+
+## Settlement and transfer sandbox
+
+The [statement adapter](settlement.mjs) accepts trusted, scoped records. Supply a verified payment ID, payment reference, sponsor amount, connection, purchase, attempt, hold and funding type to `reconcileFunding`. An empty result leaves the reward pending. The Paystack Test reader supports only an isolated single-payment NGN subaccount statement with matching net value. Pagination, ambiguous matches and mixed batches require manual reconciliation. Never use a charge or a split as proof of settlement. The generic importer accepts balanced multi-line statements with a stable timestamp.
+
+The normal test suite stays offline. To opt in, inject AWOOF_TEST_KEY from a secret manager, AWOOF_TEST_SUBACCOUNT for the Awoof test beneficiary, AWOOF_TEST_RECIPIENT for the synthetic recipient and AWOOF_TEST_DIR for a private persistent directory outside Git. Use the same directory for the whole test. From apps/backend run `node scripts/test-postgres.mjs --paystack-test-dispatch` once. This submits one ₦500 Paystack Test transfer using simulated funding, an immediate wait and zero modelled fee. The checkout and late return are synthetic. This is separate from the original refunded order.
+
+The exclusive sandbox-transfer.json file records the reference before submission. Preserve it even on failure. Run `node examples/provider-sandbox/sandbox-recover.mjs` from the repository root with the same configuration for lookup only. A missing response, OTP requirement or unknown status requires operator review. Never delete the file to retry. In a running rehearsal, call RewardLedger.recover with the bound rail to recheck durable instructions and list recovery cases. A recovery amount is an accounting exception for review. No student debit, resubmission or bank reversal is authorized. The disposable database is removed on exit.
+
+See [settlements](https://paystack.com/docs/api/settlement/) and [transfer verification](https://paystack.com/docs/api/transfer/).
