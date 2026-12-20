@@ -1,4 +1,5 @@
 // Run only through the backend disposable PostgreSQL runner.
+import { isDeepStrictEqual } from 'node:util'
 import { before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -78,10 +79,10 @@ function normalizeEvent({ occurredAt, objectRef, ...event }, type) {
 if (process.env.AWOOF_TEST_REPLAY) {
   test('replay verified split with synthetic funding and reconcile a late full refund', async t => {
     const snapshot = JSON.parse(process.env.AWOOF_TEST_REPLAY)
-    assert.deepEqual(snapshot, {
+    assert.ok(isDeepStrictEqual(snapshot, {
       domain: 'test', currency: 'NGN', gross: 1000000, surcharge: 25381, charged: 1025381,
       allocated: 60000, transfer: 50000, refunded: 1025381, status: 'processed',
-    })
+    }), 'Unexpected sandbox summary')
     const db = createTestPool()
     t.after(() => db.end())
     const pool = randomUUID()
