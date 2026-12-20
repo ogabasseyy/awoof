@@ -78,7 +78,12 @@ function normalizeEvent({ occurredAt, objectRef, ...event }, type) {
 // Optional redacted evidence from a previously verified sandbox run. No API calls or transfers.
 if (process.env.AWOOF_TEST_REPLAY) {
   test('replay verified split with synthetic funding and reconcile a late full refund', async t => {
-    const snapshot = JSON.parse(process.env.AWOOF_TEST_REPLAY)
+    let snapshot
+    try {
+      snapshot = JSON.parse(process.env.AWOOF_TEST_REPLAY)
+    } catch {
+      throw new Error('Invalid sandbox summary JSON')
+    }
     assert.ok(isDeepStrictEqual(snapshot, {
       domain: 'test', currency: 'NGN', gross: 1000000, surcharge: 25381, charged: 1025381,
       allocated: 60000, transfer: 50000, refunded: 1025381, status: 'processed',
