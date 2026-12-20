@@ -1,3 +1,10 @@
+import { withTestClient } from './test-database.js';
+
+export async function installRewardFixtures() {
+    await withTestClient(async (client) => {
+        if ((await client.query("SELECT to_regclass('reward_test_pools') AS existing")).rows[0].existing)
+            return;
+        await client.query(`
 -- Separate from marketplace payments. No live environment, student identifiers or bank details.
 CREATE TABLE reward_test_pools (
     id uuid PRIMARY KEY,
@@ -60,3 +67,6 @@ CREATE TABLE reward_test_batches (
     manifest jsonb NOT NULL,
     PRIMARY KEY(connection,batch)
 );
+`);
+    });
+}

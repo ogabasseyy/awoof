@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 const id = z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/);
-const minor = z.number().int().min(0).max(1_000_000_000_000);
+const limit = 1_000_000_000_000;
+const minor = z.number().int().min(0).max(limit);
 const positive = minor.min(1);
 const time = z.number().int().positive().max(8640000000000000);
 const scope = { connectionId: id, purchaseRef: id, attemptRef: id };
@@ -37,6 +38,7 @@ export const commitment = z
     .strict()
     .refine(
         (o) =>
+            o.grossMinor + o.surchargeMinor <= limit &&
             o.eligibleMinor <= o.grossMinor &&
             o.fundingRequiredMinor <= o.grossMinor &&
             o.fundingRequiredMinor === price(o.policy, o.eligibleMinor).cost,
@@ -149,11 +151,13 @@ export function project(
     now: number,
     blocked: boolean,
     transfer?: Transfer,
+    previousEligibleRefund = 0,
 ) {
     let charged = 0,
         delivered = 0,
         cancelled = false,
         frozen = false;
+    let invalidAdjustment = false;
     let lost = false,
         adjustments = 0;
     let refunded = 0,
@@ -180,25 +184,30 @@ export function project(
                         ? ['processed', 'failed'].includes(e.status)
                         : ['won', 'lost'].includes(e.status)
                 )
-                    blocked = true;
+                    invalidAdjustment = true;
                 if (e.status === 'processed' || e.status === 'lost') {
                     lost ||= e.status === 'lost';
                     adjustments++;
                     refunded += e.amountMinor;
                     eligibleRefund += e.eligibleAdjustmentMinor;
-                    if (e.eligibleAdjustmentMinor > e.amountMinor) blocked = true;
+                    if (e.eligibleAdjustmentMinor > e.amountMinor) invalidAdjustment = true;
                 }
                 break;
         }
     }
     const total = order.grossMinor + order.surchargeMinor;
     const invalid =
+        invalidAdjustment ||
+        (lost && adjustments > 1) ||
         refunded > total ||
         eligibleRefund > order.eligibleMinor ||
         refunded - eligibleRefund > total - order.eligibleMinor;
-    if (lost && adjustments > 1) blocked = true;
-    if (invalid || funded > order.fundingRequiredMinor) blocked = true;
-    const retained = cancelled || !charged || invalid ? 0 : order.eligibleMinor - eligibleRefund;
+    if (invalid) {
+        blocked = true;
+        eligibleRefund = previousEligibleRefund;
+    }
+    const overfunded = funded > order.fundingRequiredMinor;
+    const retained = cancelled || !charged ? 0 : order.eligibleMinor - eligibleRefund;
     const { cashback, commission, cost } = price(order.policy, retained);
     const start = order.policy.release === 'elapsed' ? charged : delivered && Math.max(delivered, charged);
     const dueAt = start ? start + order.policy.waitingSeconds * 1000 : null;
@@ -207,19 +216,20 @@ export function project(
     const short = funded < cost;
     const ready =
         !blocked && !frozen && !short && !!charged && cashback > 0 && dueAt !== null && dueAt <= now;
-    const state = blocked
-        ? 'review'
-        : transfer?.status === 'processing'
-          ? 'processing'
-          : transfer
-            ? paid && !recovery && !short && !frozen
-                ? 'paid'
-                : 'review'
-            : cancelled || (charged && !cashback)
-              ? 'reversed'
-              : ready
-                ? 'available'
-                : 'pending';
+    const state =
+        blocked || overfunded
+            ? 'review'
+            : transfer?.status === 'processing'
+              ? 'processing'
+              : transfer
+                ? paid && !recovery && !short && !frozen
+                    ? 'paid'
+                    : 'review'
+                : cancelled || (charged && !cashback)
+                  ? 'reversed'
+                  : ready
+                    ? 'available'
+                    : 'pending';
     // Target balances, positive debit. Journal only differences from the last projection.
     const released = state === 'paid' || state === 'processing';
     const reserved = transfer?.status === 'processing' ? transfer.amount + transfer.fee : 0;
@@ -237,5 +247,17 @@ export function project(
         reserved,
         liquidity: -(reserved + paid + fee),
     };
-    return { state, blocked, frozen, funded, short, dueAt, cashback, commission, recovery, balances };
+    return {
+        state,
+        eligibleRefund,
+        blocked,
+        frozen,
+        funded,
+        short,
+        dueAt,
+        cashback,
+        commission,
+        recovery,
+        balances,
+    };
 }

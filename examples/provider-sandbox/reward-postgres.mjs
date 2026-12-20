@@ -1,5 +1,5 @@
 // Run only through the backend disposable PostgreSQL runner.
-import { test } from 'node:test'
+import { before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createTestPool } from '../../apps/backend/src/testing/postgres/test-database.ts'
@@ -7,6 +7,10 @@ import { RewardLedger } from '../../apps/backend/src/services/rewards/ledger.ts'
 import { fixtures, offer } from './fixtures.mjs'
 import { profiles } from './contract.mjs'
 import { simulate } from './simulator.mjs'
+
+import { installRewardFixtures } from '../../apps/backend/src/testing/postgres/reward-schema.ts'
+
+before(installRewardFixtures)
 
 for (const profile of ['reserve', 'prefund']) {
   test(profile + ' checkout through the simulator, statement, return and release', async t => {

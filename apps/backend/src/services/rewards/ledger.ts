@@ -67,6 +67,7 @@ async function refresh(c: PoolClient, row: Row, now: number) {
         now,
         row.blocked,
         await outbox(c, row.id),
+        row.projection.eligibleRefund,
     );
     const delta = Object.entries(next.balances)
         .map(([account, value]) => ({
@@ -140,7 +141,7 @@ export class RewardLedger {
     async accept(input: unknown) {
         const e = evidence.parse(input);
         if (e.type === 'settlement' && e.action === 'allocate') return this.batch(e.amountMinor, [e]);
-        return this.tx((c) => this.record(c, e));
+        return this.tx(async (c) => refresh(c, await this.record(c, e), this.clock()));
     }
 
     // One immutable statement, already scoped to this integration by the evidence adapter.
@@ -174,7 +175,13 @@ export class RewardLedger {
             );
             if (!isDeepStrictEqual(stored.rows[0].manifest, manifest)) throw Error('Statement changed');
             const results: Projection[] = [];
-            for (const line of lines) results.push(await this.record(c, line));
+            const orders = new Map<string, Row>();
+            for (const line of lines) {
+                const row = await this.record(c, line);
+                row.blocked ||= orders.get(row.id)?.blocked ?? false;
+                orders.set(row.id, row);
+            }
+            for (const row of orders.values()) results.push(await refresh(c, row, this.clock()));
             return results;
         });
     }
@@ -207,7 +214,7 @@ export class RewardLedger {
                 eventKey,
             );
             if (!isDeepStrictEqual(prior.rows[0].evidence, e)) row.blocked = true;
-            return refresh(c, row, now);
+            return row;
         }
         const key = [e.connectionId, effect(e)];
         const added = await c.query(
@@ -226,15 +233,16 @@ export class RewardLedger {
                     [...key, e],
                 );
         }
-        return refresh(c, row, now);
+        return row;
     }
 
     // Serial sweeps. A lost transfer response stays in the outbox for status lookup only.
     async run(rail: Rail, signal: AbortSignal, intervalMs = 30000, onUnresolved?: (ids: string[]) => void) {
         if (!Number.isSafeInteger(intervalMs) || intervalMs < 10 || intervalMs > 2147483647)
             throw Error('Invalid interval');
+        if (rail.mode !== 'synthetic') throw Error('Synthetic payouts only');
         while (!signal.aborted) {
-            const unresolved = await this.tick(rail);
+            const unresolved = await this.tick(rail, signal).catch(() => [rail.pool]);
             if (unresolved.length) onUnresolved?.(unresolved);
             try {
                 await delay(intervalMs, undefined, { signal });
@@ -319,7 +327,7 @@ export class RewardLedger {
         });
     }
 
-    async tick(rail: Rail) {
+    async tick(rail: Rail, signal?: AbortSignal) {
         if (rail.mode !== 'synthetic') throw Error('Synthetic payouts only');
         const due = await this.db.query<{ id: string }>(
             `SELECT o.id FROM reward_test_orders o
@@ -331,8 +339,9 @@ export class RewardLedger {
         );
         const unresolved: string[] = [];
         for (const { id } of due.rows) {
-            const item = await this.reserve(id, rail);
+            if (signal?.aborted) break;
             try {
+                const item = await this.reserve(id, rail);
                 if (!item) continue;
                 if (item !== 'lookup') await rail.send(item);
                 const result = await this.reconcile(id, rail);

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { test } from 'node:test';
+import { before, test } from 'node:test';
 import { createTestPool } from './test-database.js';
 import { RewardLedger, type Instruction, type Rail, type Receipt } from '../../services/rewards/ledger.js';
+
+import { installRewardFixtures } from './reward-schema.js';
+
+before(installRewardFixtures);
 
 async function setup(t: import('node:test').TestContext, liquidity = 51000) {
     const db = createTestPool();
@@ -142,7 +146,8 @@ test('verified split, partial settlement, pending refund, repricing and exactly 
 });
 
 test('uncertain transfer, refund while in flight, restart, then verified transfer reversal', async (t) => {
-    const { order, engine, ledger, rail, sent, receipts, pay, fund, refund, advance } = await setup(t);
+    const { db, pool, order, engine, ledger, rail, sent, receipts, pay, fund, refund, advance } =
+        await setup(t);
     const id = await ledger.commit(order);
     await ledger.accept(pay);
     await ledger.accept(fund);
@@ -162,8 +167,16 @@ test('uncertain transfer, refund while in flight, restart, then verified transfe
     receipts.set(i.reference, { ...i, status: 'success' });
     await engine().tick(rail);
     assert.equal((await ledger.inspect(id)).recovery, 20000);
+    const balance = async () =>
+        Number(
+            (await db.query('SELECT available FROM reward_test_pools WHERE id=$1', [pool])).rows[0].available,
+        );
+    assert.equal(await balance(), 0);
     receipts.set(i.reference, { ...i, status: 'reversed' });
     await ledger.reconcile(id, rail);
+    assert.equal(await balance(), 51000);
+    await ledger.reconcile(id, rail);
+    assert.equal(await balance(), 51000);
     const after = await ledger.inspect(id);
     assert.equal(after.recovery, 0);
     assert.equal(after.cashback, 30000);
@@ -338,4 +351,95 @@ test('sealed statement cannot receive extra lines via single-event delivery', as
         ledger.accept({ ...fund, amountMinor: 30000, lineRef: 'extra', eventId: randomUUID() }),
     );
     assert.equal((await ledger.inspect(id)).funded, 30000);
+});
+
+test('reject commitments whose exact charge exceeds the supported amount', async (t) => {
+    const { ledger, order } = await setup(t);
+    await assert.rejects(ledger.commit({ ...order, grossMinor: 1_000_000_000_000, surchargeMinor: 1 }));
+    await ledger.commit({ ...order, grossMinor: 999_999_999_999, surchargeMinor: 1 });
+});
+
+test('corrected overfunding releases only after the reversal', async (t) => {
+    const { ledger, order, pay, fund, rail, sent, advance } = await setup(t);
+    const id = await ledger.commit(order);
+    await ledger.accept(pay);
+    await ledger.accept(fund);
+    await ledger.accept({ ...fund, eventId: randomUUID(), batchRef: 'replacement' });
+    advance();
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    assert.equal((await ledger.inspect(id)).state, 'review');
+    await ledger.accept({ ...fund, eventId: randomUUID(), sourceVersion: 2, action: 'reverse' });
+    await ledger.tick(rail);
+    assert.equal(sent.length, 1);
+});
+
+test('invalid cumulative return preserves validated recovery', async (t) => {
+    const { ledger, order, pay, fund, rail, refund, advance } = await setup(t);
+    const id = await ledger.commit(order);
+    await ledger.accept(pay);
+    await ledger.accept(fund);
+    advance();
+    await ledger.tick(rail);
+    await ledger.accept(refund('processed'));
+    await ledger.accept({
+        ...refund('processed'),
+        adjustmentRef: 'extra',
+        amountMinor: 625382,
+        eligibleAdjustmentMinor: 600000,
+    });
+    const result = await ledger.inspect(id);
+    assert.equal(result.state, 'review');
+    assert.equal(result.recovery, 20000);
+    assert.equal(result.commission, 6000);
+});
+
+test('abort after first dispatch stops the remaining sweep', async (t) => {
+    const { ledger, order, pay, fund, rail, sent, advance } = await setup(t, 102000);
+    for (const ref of ['a', 'b']) {
+        const scope = { connectionId: randomUUID(), purchaseRef: ref };
+        await ledger.commit({ ...order, ...scope });
+        await ledger.accept({ ...pay, ...scope });
+        await ledger.accept({ ...fund, ...scope });
+    }
+    advance();
+    const stop = new AbortController();
+    await ledger.run(
+        {
+            ...rail,
+            async send(i) {
+                await rail.send(i);
+                stop.abort();
+            },
+        },
+        stop.signal,
+        10,
+    );
+    assert.equal(sent.length, 1);
+});
+
+test('sweep retries a transient error and projects a multi-line statement once', async (t) => {
+    const { ledger, order, pay, fund, rail, advance, db } = await setup(t);
+    const id = await ledger.commit(order);
+    await ledger.accept(pay);
+    await ledger.batch(
+        60000,
+        [1, 2].map((n) => ({ ...fund, lineRef: String(n), eventId: randomUUID(), amountMinor: 30000 })),
+    );
+    const entries = await db.query(
+        "SELECT count(*) FROM reward_test_journal WHERE reward_id=$1 AND account='providerAllocation'",
+        [id],
+    );
+    assert.equal(Number(entries.rows[0].count), 1);
+    advance();
+    const stop = new AbortController();
+    const original = ledger.tick.bind(ledger);
+    let count = 0;
+    ledger.tick = async (r) => {
+        if (++count === 1) throw Error('transient');
+        stop.abort();
+        return original(r);
+    };
+    await ledger.run(rail, stop.signal, 10);
+    assert.equal(count, 2);
 });
