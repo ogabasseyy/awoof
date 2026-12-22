@@ -23,7 +23,7 @@ export interface Instruction {
 }
 export type Receipt = Instruction & { status: Transfer['status'] };
 export interface Rail {
-    mode: 'synthetic';
+    mode: 'synthetic' | 'sandbox';
     pool: string;
     send(instruction: Readonly<Instruction>): Promise<void>;
     lookup(instruction: Readonly<Instruction>): Promise<Receipt | undefined>;
@@ -103,7 +103,40 @@ export class RewardLedger {
     constructor(
         private readonly db: Pool,
         private readonly clock: () => number = Date.now,
+        private readonly sandbox?: Rail,
     ) {}
+
+    private allowed(rail: Rail) {
+        return this.sandbox ? rail === this.sandbox && rail.mode === 'sandbox' : rail.mode === 'synthetic';
+    }
+
+    // Recheck durable instructions after a restart or reversal. Never send during recovery.
+    async recover(rail: Rail) {
+        if (!this.allowed(rail)) throw Error('Unbound payout rail');
+        const attempts = await this.db.query<{ id: string }>(
+            `
+          SELECT o.id FROM reward_test_orders o JOIN reward_test_outbox p ON o.id=p.reward_id
+          WHERE o.pool=$1 AND p.status IN ('processing','success') ORDER BY o.id`,
+            [rail.pool],
+        );
+        const unresolved = new Set<string>();
+        for (const { id } of attempts.rows) {
+            try {
+                if (!(await this.reconcile(id, rail))) unresolved.add(id);
+            } catch {
+                unresolved.add(id);
+            }
+        }
+        const cases = await this.db.query<{ id: string; amount: number; state: string }>(
+            `
+          SELECT id, (projection->>'recovery')::float8 AS amount, projection->>'state' AS state
+          FROM reward_test_orders WHERE pool=$1 AND
+          (projection->>'state' IN ('processing','review') OR id=ANY($2::uuid[])) ORDER BY id`,
+            [rail.pool, [...unresolved]],
+        );
+        return cases.rows.map((row) => (unresolved.has(row.id) ? { ...row, state: 'unconfirmed' } : row));
+    }
+
     private async tx<T>(fn: (c: PoolClient) => Promise<T>) {
         const c = await this.db.connect();
         try {
@@ -240,7 +273,7 @@ export class RewardLedger {
     async run(rail: Rail, signal: AbortSignal, intervalMs = 30000, onUnresolved?: (ids: string[]) => void) {
         if (!Number.isSafeInteger(intervalMs) || intervalMs < 10 || intervalMs > 2147483647)
             throw Error('Invalid interval');
-        if (rail.mode !== 'synthetic') throw Error('Synthetic payouts only');
+        if (!this.allowed(rail)) throw Error('Unbound payout rail');
         while (!signal.aborted) {
             const unresolved = await this.tick(rail, signal).catch(() => [rail.pool]);
             if (unresolved.length) onUnresolved?.(unresolved);
@@ -261,7 +294,7 @@ export class RewardLedger {
         return this.tx(async (c) => {
             const row = await locked(c, id);
             const o = row.terms;
-            if (o.pool !== rail.pool || rail.mode !== 'synthetic') throw Error('Wrong payout rail');
+            if (o.pool !== rail.pool || !this.allowed(rail)) throw Error('Wrong payout rail');
             await c.query('UPDATE reward_test_orders SET last_scan=clock_timestamp() WHERE id=$1', [id]);
             const next = await refresh(c, row, this.clock());
             if (next.balances.reserved > 0) return 'lookup' as const;
@@ -293,7 +326,7 @@ export class RewardLedger {
     async reconcile(id: string, rail: Rail) {
         const expected = await this.tx(async (c) => {
             const row = await locked(c, id);
-            if (row.terms.pool !== rail.pool || rail.mode !== 'synthetic') throw Error('Wrong payout rail');
+            if (row.terms.pool !== rail.pool || !this.allowed(rail)) throw Error('Wrong payout rail');
             const sent = await outbox(c, id);
             if (sent && ['processing', 'success'].includes(sent.status)) return instruction(row.terms, sent);
             return undefined;
@@ -328,7 +361,7 @@ export class RewardLedger {
     }
 
     async tick(rail: Rail, signal?: AbortSignal) {
-        if (rail.mode !== 'synthetic') throw Error('Synthetic payouts only');
+        if (!this.allowed(rail)) throw Error('Unbound payout rail');
         const due = await this.db.query<{ id: string }>(
             `SELECT o.id FROM reward_test_orders o
             LEFT JOIN reward_test_outbox p ON p.reward_id=o.id

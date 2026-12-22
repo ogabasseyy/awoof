@@ -263,3 +263,7 @@ The [provider sandbox](../examples/provider-sandbox/README.md) documents an offl
 ### Private settlement lifecycle · 2026-12-19
 
 Owner — Partner implementation team. The [sandbox guide](../examples/provider-sandbox/README.md) covers the [fixture bridge](../examples/provider-sandbox/reward-postgres.mjs) and [PostgreSQL lifecycle tests](../apps/backend/src/testing/postgres/reward-lifecycle.integration.ts). The guarded PostgreSQL test fixture creates isolated synthetic tables outside production migrations. The worker runs only in tests. No public route, student data collection, merchant activation or bank payout is introduced. Public trust, partner, privacy, help and developer pages remain unchanged. Deployment and live settlement, fee, reversal and operational approval evidence remain outstanding.
+
+### Settlement and transfer sandbox · 2026-12-20
+
+Partner implementation team owns the [opt-in sandbox](../examples/provider-sandbox/README.md). Evidence in settlement.test.mjs, sandbox-dispatch.mjs and reward-lifecycle.integration.ts covers statement mapping, test-only dispatch and recovery review. Paystack Test returned no matched settlement. A separate simulated allocation preceded a successful test transfer. Production settlement, pricing and bank delivery are unverified. No public endpoints, additional student records or public merchant commitments are introduced.

@@ -443,3 +443,21 @@ test('sweep retries a transient error and projects a multi-line statement once',
     await ledger.run(rail, stop.signal, 10);
     assert.equal(count, 2);
 });
+
+test('sandbox dispatch is explicitly bound and recovery survives a restart', async (t) => {
+    const { ledger, db, order, pay, fund, rail, advance, refund, sent } = await setup(t);
+    const sandbox = { ...rail, mode: 'sandbox' as const };
+    const id = await ledger.commit(order);
+    await ledger.accept(pay);
+    await ledger.accept(fund);
+    advance();
+    await assert.rejects(ledger.tick(sandbox));
+    const worker = new RewardLedger(db, () => pay.occurredAt + 604800000, sandbox);
+    await assert.rejects(worker.tick({ ...sandbox }));
+    await worker.tick(sandbox);
+    assert.equal(sent.length, 1);
+    await ledger.accept(refund('processed'));
+    const restarted = new RewardLedger(db, undefined, sandbox);
+    assert.deepEqual(await restarted.recover(sandbox), [{ id, amount: 20000, state: 'review' }]);
+    assert.equal(sent.length, 1);
+});
