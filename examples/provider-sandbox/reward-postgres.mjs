@@ -76,7 +76,7 @@ function normalizeEvent({ occurredAt, objectRef, ...event }, type) {
 }
 
 // Optional redacted evidence from a previously verified sandbox run. No API calls or transfers.
-if (process.env.AWOOF_TEST_REPLAY) {
+if (process.env.AWOOF_TEST_REPLAY !== undefined) {
   test('replay verified split with synthetic funding and reconcile a late full refund', async t => {
     let snapshot
     try {
