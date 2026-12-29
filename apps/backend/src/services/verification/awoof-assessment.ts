@@ -17,7 +17,7 @@ JOIN institution_login_policies l ON l.university_id=un.id AND l.provider=i.prov
   AND l.issuer=i.issuer AND l.enabled AND l.approved_until>now()
 LEFT JOIN student_academic_profiles p ON p.user_id=u.id AND p.student_id=s.id
   AND p.canonical_institution_id=un.id AND p.observed_identity_version=s.identity_version
-  AND p.estimate_stale=false
+  -- A stale saved graduation estimate does not invalidate the current inputs.
 WHERE u.id=$1 AND u.active_session_id=$2 AND u.deleted_at IS NULL AND u.role='student'
   AND u.active_session_issued_at BETWEEN now()-interval '24 hours' AND now()
   AND NOT EXISTS (SELECT 1 FROM eligibility_evidence e WHERE e.student_id=s.id)
