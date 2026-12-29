@@ -58,13 +58,13 @@ test('synthetic full browser checkout rejects nonce/replay and persists a single
   } finally { await close(merchant); await close(simulator); rmSync(directory, { recursive: true, force: true }); }
 });
 
-for (const scenario of ['no code', 'mode change', 'same assessment']) {
+for (const scenario of ['no code', 'mode change', 'same assessment', 'invalid', 'denied', 'old rejection']) {
   test(`synthetic assessment binds the issued claim across restart: ${scenario}`, async () => {
     const directory = mkdtempSync(join(tmpdir(), 'awoof-mode-'));
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
     const options = { origin, merchantOrigin: 'http://127.0.0.1:4100', dbPath: join(directory, 'sim.sqlite') };
-    const assessment = { assuranceMethod: 'awoof_assessment_v1', sandbox: true, enrollmentConfirmed: false, decision: scenario === 'no code' ? 'needs_confirmation' : 'likely_student' };
+    const assessment = { assuranceMethod: 'awoof_assessment_v1', sandbox: true, enrollmentConfirmed: false, decision: scenario === 'denied' ? 'needs_confirmation' : scenario === 'invalid' ? 'unknown' : 'likely_student' };
     let app = createSimulator({ ...options, assessment });
     const post = (path, body) => fetch(origin + path, { method: 'POST', redirect: 'manual', body,
       headers: { Origin: origin, Connection: 'close', Authorization: 'Bearer awoof_synthetic_local_only' } });
@@ -72,19 +72,30 @@ for (const scenario of ['no code', 'mode change', 'same assessment']) {
       await listen(app.server, port);
       const browserNonce = 'a'.repeat(64);
       const merchantCheckoutId = 'synthetic-checkout';
-      const response = await post('/api/merchant-verification/claim-sessions', JSON.stringify({
+      const start = () => post('/api/merchant-verification/claim-sessions', JSON.stringify({
         merchantCheckoutId, productId, origin: options.merchantOrigin, browserNonceHash: nonceHash(browserNonce),
       }));
-      const { data } = await response.json();
-      const claim = await post('/synthetic/claim', new URLSearchParams({ session: data.claimSessionId, scenario: 'eligible' }));
+      if (scenario === 'old rejection') {
+        app.store.put('old', { id: 'old', mode: 'rejected', checkout: merchantCheckoutId, nonceHash: nonceHash(browserNonce) });
+      }
+      const response = await start();
+      if (scenario === 'old rejection') assert.equal(response.status, 201);
       const exchange = { merchantCheckoutId, campaignId: merchantCheckoutId, browserNonce, idempotencyKey: 'demo' };
-      if (scenario === 'no code') assert.equal(claim.status, 403);
-      else exchange.code = new URL(claim.headers.get('location')).searchParams.get('assertion');
+      if (scenario === 'invalid') {
+        assert.equal(response.status, 403);
+        assert.equal(app.store.find(row => row.checkout === merchantCheckoutId), undefined);
+      } else if (scenario !== 'no code') {
+        const { data } = await response.json();
+        const claim = await post('/synthetic/claim', new URLSearchParams({ session: data.claimSessionId, scenario: 'eligible' }));
+        if (scenario === 'denied') assert.equal(claim.status, 403);
+        else exchange.code = new URL(claim.headers.get('location')).searchParams.get('assertion');
+      } else assert.equal(response.status, 201);
       await close(app);
-      app = createSimulator(scenario === 'mode change' ? options : { ...options, assessment });
+      app = createSimulator(scenario === 'mode change' ? options : { ...options, assessment: { ...assessment, decision: 'likely_student' } });
       await listen(app.server, port);
+      if (scenario === 'invalid' || scenario === 'denied') assert.equal((await start()).status, 201);
       const result = await post('/api/merchant-verification/exchange', JSON.stringify(exchange));
-      if (scenario === 'same assessment') {
+      if (scenario === 'same assessment' || scenario === 'old rejection') {
         assert.equal(result.status, 200);
         const receipt = (await result.json()).data;
         assert.equal(receipt.assuranceMethod, 'awoof_assessment_v1');
