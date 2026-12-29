@@ -17,7 +17,7 @@ Where you choose to request an Awoof assessment, we may use school sign-in infor
 
 ## Internal release notes
 
-Private only. Enable AWOOF_ASSESSMENT_SANDBOX and NEXT_PUBLIC_ASSESSMENT_SANDBOX in a nonproduction test environment with academic profiles configured. The student GET preview does not transmit to a merchant. The separate local pilot.ts posts to a loopback receiver using a minimised assessmentQuery row on stdin. Use synthetic rows for demos. The preview expires after an hour.
+Private only. Enable AWOOF_ASSESSMENT_SANDBOX and NEXT_PUBLIC_ASSESSMENT_SANDBOX in a nonproduction test environment with academic profiles configured. The student GET preview does not transmit to a merchant. The local Ogabassey demo reads a synthetic assessment row from stdin and stops after an hour. Run assessment browser coverage in dev mode. The regular production build excludes the sandbox client flag.
 
 Before live use, obtain owner and legal review of the new purpose and disclosure, reconcile profile promises across Terms, Privacy, Trust and profile help, establish a correction route, validate the cohort assumption, and implement explicit merchant acceptance and student disclosure consent with a scoped, expiring server exchange. Recheck revocation and active eligibility before redemption. No public API change or new institutional partnership is claimed.
 

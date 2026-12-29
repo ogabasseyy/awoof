@@ -12,7 +12,10 @@ const webServerCommand = browserMode === 'production'
 
 export default defineConfig({
   testDir: './tests/browser',
-  testIgnore: 'microsoft-verification.spec.ts',
+  // Only the dev server builds with the private assessment preview enabled.
+  testIgnore: browserMode === 'production'
+    ? ['microsoft-verification.spec.ts', 'student-assessment.spec.ts', 'ogabassey-assessment.spec.ts']
+    : 'microsoft-verification.spec.ts',
   fullyParallel: false,
   forbidOnly: true,
   retries: 0,
