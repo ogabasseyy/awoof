@@ -48,6 +48,7 @@ function VerificationForm() {
     const [nextCursor, setNextCursor] = useState<string | null>(null);
     const [status, setStatus] = useState<VerificationStatus | null>(null);
     const [methods, setMethods] = useState<Array<{ methodType: string; isAvailable: boolean; reason?: string }> | null>(null);
+    const [methodsFailed, setMethodsFailed] = useState(false);
     const [permissionsOpen, setPermissionsOpen] = useState<boolean | null>(null);
     const [accepted, setAccepted] = useState(false);
     const [mailboxConfirmed, setMailboxConfirmed] = useState(false);
@@ -94,11 +95,12 @@ function VerificationForm() {
             setStatus(response.data.data);
             setMailboxConfirmed(response.data.data.mailboxConfirmed === true);
             setMethods(null);
+            setMethodsFailed(false);
             if (response.data.data.universityId) {
                 const available = await currentRequest(() => apiClient.get(`/verification/methods/${response.data.data.universityId}`)).catch(() => null);
                 if (!isLatest()) return;
                 if (!available) {
-                    setError('Unable to check available methods. Please reload this page.');
+                    setMethodsFailed(true);
                     return;
                 }
                 if (process.env.NEXT_PUBLIC_ASSESSMENT_SANDBOX === 'true' && response.data.data.eligibility.eligible === false) {
@@ -199,10 +201,22 @@ function VerificationForm() {
                     onClick={() => void run(async () => {
                         const read = statusRead.current;
                         setCheckoutResult(null);
-                        const result = await currentRequest(() => apiClient.post('/students/academic-profile/assessment-checkout', { confirm: true }));
-                        if (read === statusRead.current) {
-                            const { order } = result.data.data;
-                            const paid = order?.status === 'synthetic_recorded' && order?.assuranceMethod === 'awoof_assessment_v1';
+                        const result = await currentRequest(() => apiClient.post('/students/academic-profile/assessment-checkout', { confirm: true })).catch(async (cause) => {
+                            if (read !== statusRead.current || !isCurrent()) return null;
+                            if (!axios.isAxiosError(cause) || ![403, 409].includes(cause.response?.status ?? 0)) throw cause;
+                            setAssessment(null);
+                            setMessage('Your assessment changed. Please review your current status.');
+                            await loadStatus();
+                            return null;
+                        });
+                        if (result && read === statusRead.current) {
+                            const { order, signal } = result.data.data;
+                            if (signal?.decision !== 'likely_student' && signal?.decision !== 'needs_confirmation') {
+                                setAssessment(null);
+                                throw new Error('Invalid assessment response');
+                            }
+                            setAssessment({ ...assessment, decision: signal.decision, preview: signal });
+                            const paid = signal.decision === 'likely_student' && order?.status === 'synthetic_recorded' && order?.assuranceMethod === 'awoof_assessment_v1';
                             setCheckoutResult({
                                 message: paid ? '₦800 test total · ₦200 saved' : 'No discount applied · Confirmation needed',
                                 payload: JSON.stringify(result.data.data, null, 2),
@@ -226,6 +240,9 @@ function VerificationForm() {
         </>}
         {error && <p role="alert" className="text-red-700">{error}</p>}
         {!status && error && <button type="button" className="underline" onClick={() => void retryStatus()}>Retry</button>}
+        {methodsFailed && status?.universityId && <div role="alert">
+            Unable to check available methods. <button disabled={busy} type="button" className="underline" onClick={() => void retryStatus()}>Retry options</button>
+        </div>}
         {message && <p role="status">{message}</p>}
         {!showPreview && <>
         {status && <section aria-labelledby="status-overview" className="rounded-3xl border border-blue-100 bg-white p-6 shadow-sm">
@@ -241,13 +258,13 @@ function VerificationForm() {
                 </div>}
             {status.eligibility.eligible
                 ? <p className="mt-1 text-sm text-slate-700">State: eligible — no action needed.</p>
-                : noMethods ? <p className="mt-4 text-sm text-slate-600">Enrollment verification is not currently available for your school.</p>
+                : methods === null ? null : noMethods ? <p className="mt-4 text-sm text-slate-600">Enrollment verification is not currently available for your school.</p>
                 : <p className="mt-1 text-sm text-slate-700">State: action needed — complete the steps below or <Link href="/help" className="underline">Get verification help</Link>.</p>}
         </section>}
         {!status ? <p>Loading verification…</p> : status.eligibility.eligible ? <>
             <p role="status">Your student eligibility is current.</p>
             <Link href="/marketplace" className="underline">Browse student offers</Link>
-        </> : !status.universityId ? <p>Your school profile is incomplete. Contact support to update your school before verifying.</p> : methods === null ? <p>Checking available options…</p> : noMethods ? <Link href="/help" className="block text-blue-700 underline">Get verification help</Link> : <>
+        </> : !status.universityId ? <p>Your school profile is incomplete. Contact support to update your school before verifying.</p> : methodsFailed ? null : methods === null ? <p>Checking available options…</p> : noMethods ? <Link href="/help" className="block text-blue-700 underline">Get verification help</Link> : <>
             <p>Confirm your school email to prove you control the mailbox. Student discounts need a separate current-enrollment check below.</p>
             <p className="break-words">{status.email}</p>
             <label className="flex gap-3"><input type="checkbox" checked={accepted} disabled={busy || Boolean(grant)} onChange={(event) => setAccepted(event.target.checked)} />{status.notices.verification.text}</label>
