@@ -1,4 +1,4 @@
-import { loadAcademicProgrammeReference, validateAndMergePatch, type StoredAcademicProfile } from '../../src/services/academic-profile/academic-profile.service.js';
+import { estimateFromFields, loadAcademicProgrammeReference, validateAndMergePatch, type StoredAcademicProfile } from '../../src/services/academic-profile/academic-profile.service.js';
 import { academicProfileInputSchema } from '../../src/services/academic-profile/academic-profile.types.js';
 import type { AssessmentInput } from '../../src/services/verification/awoof-assessment.js';
 
@@ -17,6 +17,7 @@ export function createDemoProfile(row: AssessmentInput) {
     };
     return {
         get fields() { return stored.fields; },
+        get estimate() { return estimateFromFields(stored.fields, reference, 'NG'); },
         get revision() { return stored.revision; },
         get row(): AssessmentInput {
             const { programme, entryYear, entryRoute } = stored.fields;

@@ -1,3 +1,4 @@
+import { nonceHash } from '../../../packages/partner-sdk/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -56,3 +57,42 @@ test('synthetic full browser checkout rejects nonce/replay and persists a single
     assert.equal((await request('/webhooks/paystack', { method: 'POST' })).status, 503);
   } finally { await close(merchant); await close(simulator); rmSync(directory, { recursive: true, force: true }); }
 });
+
+for (const scenario of ['no code', 'mode change', 'same assessment']) {
+  test(`synthetic assessment binds the issued claim across restart: ${scenario}`, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'awoof-mode-'));
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const options = { origin, merchantOrigin: 'http://127.0.0.1:4100', dbPath: join(directory, 'sim.sqlite') };
+    const assessment = { assuranceMethod: 'awoof_assessment_v1', sandbox: true, enrollmentConfirmed: false, decision: scenario === 'no code' ? 'needs_confirmation' : 'likely_student' };
+    let app = createSimulator({ ...options, assessment });
+    const post = (path, body) => fetch(origin + path, { method: 'POST', redirect: 'manual', body,
+      headers: { Origin: origin, Connection: 'close', Authorization: 'Bearer awoof_synthetic_local_only' } });
+    try {
+      await listen(app.server, port);
+      const browserNonce = 'a'.repeat(64);
+      const merchantCheckoutId = 'synthetic-checkout';
+      const response = await post('/api/merchant-verification/claim-sessions', JSON.stringify({
+        merchantCheckoutId, productId, origin: options.merchantOrigin, browserNonceHash: nonceHash(browserNonce),
+      }));
+      const { data } = await response.json();
+      const claim = await post('/synthetic/claim', new URLSearchParams({ session: data.claimSessionId, scenario: 'eligible' }));
+      const exchange = { merchantCheckoutId, campaignId: merchantCheckoutId, browserNonce, idempotencyKey: 'demo' };
+      if (scenario === 'no code') assert.equal(claim.status, 403);
+      else exchange.code = new URL(claim.headers.get('location')).searchParams.get('assertion');
+      await close(app);
+      app = createSimulator(scenario === 'mode change' ? options : { ...options, assessment });
+      await listen(app.server, port);
+      const result = await post('/api/merchant-verification/exchange', JSON.stringify(exchange));
+      if (scenario === 'same assessment') {
+        assert.equal(result.status, 200);
+        const receipt = (await result.json()).data;
+        assert.equal(receipt.assuranceMethod, 'awoof_assessment_v1');
+        assert.equal(receipt.enrollmentConfirmed, false);
+      } else assert.equal(result.status, 400);
+    } finally {
+      await close(app);
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+}

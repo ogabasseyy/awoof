@@ -60,7 +60,7 @@ app.get('/api/verification/status', (_req, res) => res.json({ data: { university
 app.get('/api/verification/*path', (_req, res) => res.json({ data: { methods: [], items: [], nextCursor: null } }));
 const reference = loadProgrammeReference();
 function profile(id: string): AcademicProfileProjection {
-    const { row, fields, revision } = sessions.get(id)!.profile;
+    const { row, fields, revision, estimate } = sessions.get(id)!.profile;
     return {
         revision, fields,
         institution: { displayName: 'University of Lagos', countryCode: 'NG', binding: 'server_bound' },
@@ -70,7 +70,7 @@ function profile(id: string): AcademicProfileProjection {
         verificationRequirements: [], verificationContinuationAvailable: false,
         assuranceState: 'available', assurance: { schoolAccountStatus: 'unverified', schoolAccountMethod: null,
             schoolAccountValidUntil: null, studentStatus: 'pending', enrollmentMethod: null, studentValidUntil: null, reason: 'awaiting_enrollment' },
-        referenceVersion: reference.sourceVersion, estimate: null,
+        referenceVersion: reference.sourceVersion, estimate,
         programmeLabel: reference.programmes.find(p => p.programmeId === row.programmeId)?.label ?? null,
         featureEnabled: true, writeAvailable: true, promptDecision: 'continue',
     };

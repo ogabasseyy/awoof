@@ -9,6 +9,10 @@ const PRODUCT = '11111111-1111-4111-8111-111111111111';
 export const SYNTHETIC_PURPOSE = 'Synthetic student discount (local test only)';
 export function createSimulator({ assessment, origin = 'http://localhost:4200', merchantOrigin = 'http://127.0.0.1:4100', dbPath = './.local/simulator.sqlite' } = {}) {
   for (const value of [origin, merchantOrigin]) { const url = new URL(value); if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname) || url.pathname !== '/') throw new Error('Simulator requires bare loopback HTTP origins'); }
+  const mode = assessment === undefined ? 'enrollment'
+    : assessment?.sandbox === true && assessment.assuranceMethod === 'awoof_assessment_v1'
+      && assessment.enrollmentConfirmed === false && assessment.decision === 'likely_student'
+      ? 'awoof_assessment_v1' : 'rejected';
   const store = new Store(dbPath);
   const formRedirects = [merchantOrigin];
   const server = createServer(async (req, res) => {
@@ -24,7 +28,7 @@ export function createSimulator({ assessment, origin = 'http://localhost:4200', 
         if (req.headers.origin !== origin) { json(res, 403, { error: 'Synthetic Origin required' }); return; }
         const form = new URLSearchParams((await rawBody(req)).toString()); const session = store.get(form.get('session'));
         if (!session) { json(res, 404, { error: 'Unknown synthetic session' }); return; }
-        if (assessment !== undefined && (assessment?.sandbox !== true || assessment.assuranceMethod !== 'awoof_assessment_v1' || assessment.enrollmentConfirmed !== false || assessment.decision !== 'likely_student')) {
+        if (session.mode !== mode || mode === 'rejected') {
           json(res, 403, { error: 'Assessment did not qualify' }); return;
         }
         if (form.get('scenario') !== 'eligible') { json(res, form.get('scenario') === 'expired' ? 409 : 403, { error: `Synthetic ${form.get('scenario')} rejection; no claim or value issued` }); return; }
@@ -38,23 +42,24 @@ export function createSimulator({ assessment, origin = 'http://localhost:4200', 
         if (body.productId !== PRODUCT || body.origin !== merchantOrigin || !/^[a-f0-9]{64}$/.test(body.browserNonceHash) || !body.merchantCheckoutId) { json(res, 400, { success: false }); return; }
         const previous = store.find(row => row.checkout === body.merchantCheckoutId);
         if (previous) {
-          if (previous.nonceHash !== body.browserNonceHash || previous.receipt || previous.expiresAt < Date.now()) { json(res, 409, { success: false }); return; }
+          if (previous.mode !== mode || previous.nonceHash !== body.browserNonceHash || previous.receipt || previous.expiresAt < Date.now()) { json(res, 409, { success: false }); return; }
           json(res, 200, { success: true, data: { claimSessionId: previous.id, expiresAt: new Date(previous.expiresAt).toISOString() } }); return;
         }
-        const session = { id: randomUUID(), checkout: body.merchantCheckoutId, productId: PRODUCT, nonceHash: body.browserNonceHash, expiresAt: Date.now() + 600000 };
+        const session = { id: randomUUID(), mode, checkout: body.merchantCheckoutId, productId: PRODUCT, nonceHash: body.browserNonceHash, expiresAt: Date.now() + 600000 };
         store.put(session.id, session); json(res, 201, { success: true, data: { claimSessionId: session.id, expiresAt: new Date(session.expiresAt).toISOString() } }); return;
       }
       if (url.pathname === '/api/merchant-verification/exchange') {
-        const session = store.find(row => row.code === body.code);
+        const session = typeof body.code === 'string' && body.code.length > 0
+          && store.find(row => row.code === body.code && row.mode === mode && mode !== 'rejected');
         if (!session || session.checkout !== body.merchantCheckoutId || body.campaignId !== session.checkout || nonceHash(body.browserNonce) !== session.nonceHash || !body.idempotencyKey) { json(res, 400, { success: false, error: 'Synthetic claim binding mismatch' }); return; }
         if (session.receipt && session.exchangeKey !== body.idempotencyKey) { json(res, 409, { success: false }); return; }
         if (!session.receipt && session.expiresAt < Date.now()) { json(res, 409, { success: false }); return; }
         session.exchangeKey = body.idempotencyKey;
-        session.receipt ??= { receiptId: randomUUID(), merchantSubject: randomUUID(), eligible: true, ...(assessment === undefined ? { assuranceMethod: 'enrollment' } : { assuranceMethod: 'awoof_assessment_v1', enrollmentConfirmed: false, sandbox: true }), institutionId: randomUUID(), verifiedAt: new Date().toISOString(), validUntil: new Date(Date.now() + 600000).toISOString(), campaignId: session.checkout, purpose: SYNTHETIC_PURPOSE, quote: { productId: PRODUCT, currency: 'NGN', amountKobo: 80000 }, benefitAuthorizationId: randomUUID(), benefitValidUntil: new Date(Date.now() + 600000).toISOString() };
+        session.receipt ??= { receiptId: randomUUID(), merchantSubject: randomUUID(), eligible: true, ...(session.mode === 'enrollment' ? { assuranceMethod: 'enrollment' } : { assuranceMethod: 'awoof_assessment_v1', enrollmentConfirmed: false, sandbox: true }), institutionId: randomUUID(), verifiedAt: new Date().toISOString(), validUntil: new Date(Date.now() + 600000).toISOString(), campaignId: session.checkout, purpose: SYNTHETIC_PURPOSE, quote: { productId: PRODUCT, currency: 'NGN', amountKobo: 80000 }, benefitAuthorizationId: randomUUID(), benefitValidUntil: new Date(Date.now() + 600000).toISOString() };
         store.put(session.id, session); json(res, 200, { success: true, data: session.receipt }); return;
       }
       if (url.pathname === '/api/vendors/transactions/report') {
-        const session = store.find(row => row.receipt?.benefitAuthorizationId === body.benefitAuthorizationId);
+        const session = store.find(row => row.mode === mode && row.receipt && row.receipt.benefitAuthorizationId === body.benefitAuthorizationId);
         if (!session || body.productId !== PRODUCT || body.amount !== 80000 || body.paymentGateway !== 'other' || !body.paymentReference?.startsWith('synthetic_')) { json(res, 400, { success: false, error: 'Synthetic report binding mismatch' }); return; }
         if (session.report && JSON.stringify(session.report.input) !== JSON.stringify(body)) { json(res, 409, { success: false }); return; }
         if (!session.report && Date.parse(session.receipt.benefitValidUntil) <= Date.now()) { json(res, 409, { success: false, reconciliation: 'Synthetic first report expired' }); return; }
