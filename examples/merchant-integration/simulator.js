@@ -7,7 +7,7 @@ import { Store } from './store.js';
 import { rawBody, json, redirect, html, escape } from './http.js';
 const PRODUCT = '11111111-1111-4111-8111-111111111111';
 export const SYNTHETIC_PURPOSE = 'Synthetic student discount (local test only)';
-export function createSimulator({ origin = 'http://localhost:4200', merchantOrigin = 'http://127.0.0.1:4100', dbPath = './.local/simulator.sqlite' } = {}) {
+export function createSimulator({ assessment, origin = 'http://localhost:4200', merchantOrigin = 'http://127.0.0.1:4100', dbPath = './.local/simulator.sqlite' } = {}) {
   for (const value of [origin, merchantOrigin]) { const url = new URL(value); if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname) || url.pathname !== '/') throw new Error('Simulator requires bare loopback HTTP origins'); }
   const store = new Store(dbPath);
   const formRedirects = [merchantOrigin];
@@ -24,6 +24,9 @@ export function createSimulator({ origin = 'http://localhost:4200', merchantOrig
         if (req.headers.origin !== origin) { json(res, 403, { error: 'Synthetic Origin required' }); return; }
         const form = new URLSearchParams((await rawBody(req)).toString()); const session = store.get(form.get('session'));
         if (!session) { json(res, 404, { error: 'Unknown synthetic session' }); return; }
+        if (assessment !== undefined && (assessment?.sandbox !== true || assessment.assuranceMethod !== 'awoof_assessment_v1' || assessment.enrollmentConfirmed !== false || assessment.decision !== 'likely_student')) {
+          json(res, 403, { error: 'Assessment did not qualify' }); return;
+        }
         if (form.get('scenario') !== 'eligible') { json(res, form.get('scenario') === 'expired' ? 409 : 403, { error: `Synthetic ${form.get('scenario')} rejection; no claim or value issued` }); return; }
         if (session.expiresAt < Date.now() || session.receipt) { json(res, 409, { error: 'Synthetic session expired or consumed' }); return; }
         session.code = randomBytes(32).toString('base64url'); store.put(session.id, session);
@@ -47,7 +50,7 @@ export function createSimulator({ origin = 'http://localhost:4200', merchantOrig
         if (session.receipt && session.exchangeKey !== body.idempotencyKey) { json(res, 409, { success: false }); return; }
         if (!session.receipt && session.expiresAt < Date.now()) { json(res, 409, { success: false }); return; }
         session.exchangeKey = body.idempotencyKey;
-        session.receipt ??= { receiptId: randomUUID(), merchantSubject: randomUUID(), eligible: true, assuranceMethod: 'enrollment', institutionId: randomUUID(), verifiedAt: new Date().toISOString(), validUntil: new Date(Date.now() + 600000).toISOString(), campaignId: session.checkout, purpose: SYNTHETIC_PURPOSE, quote: { productId: PRODUCT, currency: 'NGN', amountKobo: 80000 }, benefitAuthorizationId: randomUUID(), benefitValidUntil: new Date(Date.now() + 600000).toISOString() };
+        session.receipt ??= { receiptId: randomUUID(), merchantSubject: randomUUID(), eligible: true, ...(assessment === undefined ? { assuranceMethod: 'enrollment' } : { assuranceMethod: 'awoof_assessment_v1', enrollmentConfirmed: false, sandbox: true }), institutionId: randomUUID(), verifiedAt: new Date().toISOString(), validUntil: new Date(Date.now() + 600000).toISOString(), campaignId: session.checkout, purpose: SYNTHETIC_PURPOSE, quote: { productId: PRODUCT, currency: 'NGN', amountKobo: 80000 }, benefitAuthorizationId: randomUUID(), benefitValidUntil: new Date(Date.now() + 600000).toISOString() };
         store.put(session.id, session); json(res, 200, { success: true, data: session.receipt }); return;
       }
       if (url.pathname === '/api/vendors/transactions/report') {

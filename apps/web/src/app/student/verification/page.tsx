@@ -25,7 +25,11 @@ type VerificationStatus = {
     notices: { verification: { version: string; text: string } };
 };
 
+type Assessment = { decision: 'incomplete' | 'likely_student' | 'needs_confirmation'; checkoutAvailable?: boolean; preview: unknown };
+
 function VerificationForm() {
+    const [checkoutResult, setCheckoutResult] = useState<{ message: string; payload: string } | null>(null);
+    const [assessment, setAssessment] = useState<Assessment | null>(null);
     const [session] = useState(getSessionSnapshot);
     const mounted = useRef(false);
     const statusRead = useRef(0);
@@ -84,13 +88,26 @@ function VerificationForm() {
         try {
             const response = await currentRequest(() => apiClient.get<{ data: VerificationStatus }>('/verification/status'));
             if (!isLatest()) return;
+            setCheckoutResult(null);
+            setAssessment(null);
             setStatus(response.data.data);
             setMailboxConfirmed(response.data.data.mailboxConfirmed === true);
             setMethods(null);
             if (response.data.data.universityId) {
                 const available = await currentRequest(() => apiClient.get(`/verification/methods/${response.data.data.universityId}`)).catch(() => null);
                 if (!isLatest()) return;
-                setMethods(available?.data.data.methods ?? []);
+                if (!available) {
+                    setError('Unable to check available methods. Please reload this page.');
+                    return;
+                }
+                if (process.env.NEXT_PUBLIC_ASSESSMENT_SANDBOX === 'true' && response.data.data.eligibility.eligible === false) {
+                    const result = await currentRequest(() => apiClient.get('/students/academic-profile/assessment-preview')).catch(() => null);
+                    const data = result?.data?.data;
+                    if (isLatest() && ['incomplete', 'likely_student', 'needs_confirmation'].includes(data?.decision)) {
+                        setAssessment(data);
+                    }
+                }
+                if (isLatest()) setMethods(available.data.data.methods ?? []);
             }
         } catch (cause) {
             if (isLatest()) throw cause;
@@ -101,14 +118,23 @@ function VerificationForm() {
         // owner-status read is in flight. The server remains authoritative for
         // independent email evidence and any other verification method.
         ++statusRead.current;
-        setStatus(null); setMethods(null);
+        setStatus(null); setAssessment(null); setMethods(null);
         await loadStatus();
     }
     useEffect(() => {
         mounted.current = true;
-        void loadStatus().catch(() => { if (isCurrent()) setError('Unable to load verification. Please reload this page.'); });
-        void loadConsents().catch(() => undefined);
-        return () => { mounted.current = false; };
+        const reads = { status: statusRead, consent: consentRead };
+        const initialRead = statusRead.current;
+        void Promise.resolve().then(() => {
+            if (!isCurrent() || initialRead !== statusRead.current) return;
+            void loadStatus().catch(() => { if (isCurrent()) setError('Unable to load verification. Please reload this page.'); });
+            void loadConsents().catch(() => undefined);
+        });
+        return () => {
+            mounted.current = false;
+            ++reads.status.current;
+            ++reads.consent.current;
+        };
         // The parent remounts this complete form for every logical session.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -145,22 +171,66 @@ function VerificationForm() {
             await loadConsents().catch(() => undefined);
         });
     }
-    return <main data-completion-cta={completionCta === null ? 'loading' : completionCta ? 'visible' : 'hidden'} className="mx-auto max-w-lg space-y-5 p-6">
-        <Link href="/student/profile" className="underline">Back to profile</Link>
-        <h1 className="text-2xl font-semibold">Student verification</h1>
+    const showPreview = status && !status.eligibility.eligible && assessment && !registrationAvailable && !microsoftAvailable
+        && (!assurance || (assurance.studentStatus === 'pending' && assurance.reason === 'awaiting_enrollment'));
+    const noMethods = methods !== null && !emailAvailable && !registrationAvailable && !microsoftAvailable;
+    return <main data-completion-cta={completionCta === null ? 'loading' : completionCta ? 'visible' : 'hidden'} className="mx-auto max-w-xl space-y-5 px-5 py-8 sm:py-14">
+        <Link href="/student/profile" className="text-sm font-semibold text-blue-700 hover:underline">← Back to profile</Link>
+        {showPreview ? <section className="rounded-3xl border border-blue-100 bg-white p-6 shadow-sm sm:p-9">
+            <p className="text-sm font-semibold text-blue-700">University of Lagos · Microsoft</p>
+            <h1 className="mt-4 text-3xl font-bold tracking-tight text-slate-950">{assessment.decision === 'incomplete'
+                ? 'Complete your profile' : assessment.decision === 'likely_student' ? 'You match Awoof’s student criteria' : 'We need more information'}</h1>
+            <p className="my-5 text-slate-600">{assessment.decision === 'incomplete'
+                ? 'Add your course and entry details to check your status.'
+                : assessment.decision === 'likely_student' ? 'This is an Awoof estimate. Your university hasn’t confirmed enrolment.'
+                    : 'Still studying? Check your profile or contact support.'}</p>
+            <Link className="block rounded-full bg-blue-700 px-5 py-3 text-center font-semibold text-white" href="/student/profile/complete?redirect=%2Fstudent%2Fverification">
+                {assessment.decision === 'incomplete' ? 'Complete your profile' : 'Review profile'}
+            </Link>
+            {assessment.decision === 'needs_confirmation' && <Link href="/help" className="mt-4 block text-center text-blue-700 underline">Contact support</Link>}
+            <p className="mt-5 text-xs text-slate-500">Sandbox · No live discounts or data sharing</p>
+            {assessment.checkoutAvailable && assessment.preview != null && <div className="mt-5 space-y-3 rounded-2xl bg-blue-50 p-4">
+                <h2 className="font-semibold">Ogabassey · Test checkout</h2>
+                <p className="text-sm">Share only your Awoof assessment with the local merchant sandbox. No payment will be taken.</p>
+                <button disabled={busy} type="button" className="w-full rounded-xl bg-blue-700 p-3 font-semibold text-white disabled:opacity-60"
+                    onClick={() => void run(async () => {
+                        const read = statusRead.current;
+                        setCheckoutResult(null);
+                        const result = await currentRequest(() => apiClient.post('/students/academic-profile/assessment-checkout', { confirm: true }));
+                        if (read === statusRead.current) {
+                            const { order } = result.data.data;
+                            const paid = order?.status === 'synthetic_recorded' && order?.assuranceMethod === 'awoof_assessment_v1';
+                            setCheckoutResult({
+                                message: paid ? '₦800 test total · ₦200 saved' : 'No discount applied · Confirmation needed',
+                                payload: JSON.stringify(result.data.data, null, 2),
+                            });
+                        }
+                    })}>{busy ? 'Checking…' : 'Test with Ogabassey'}</button>
+                {checkoutResult && <div role="status"><h3 className="font-semibold">{checkoutResult.message}</h3>
+                    <details className="mt-2"><summary className="cursor-pointer">Sandbox result</summary>
+                        <pre className="mt-2 overflow-x-auto text-xs">{checkoutResult.payload}</pre>
+                    </details></div>}
+            </div>}
+            {!assessment.checkoutAvailable && assessment.preview != null && <details className="mt-4"><summary className="cursor-pointer">Merchant preview</summary>
+                <pre className="mt-2 whitespace-pre-wrap break-all rounded-xl bg-slate-50 p-3 text-xs">{JSON.stringify(assessment.preview, null, 2)}</pre>
+            </details>}
+        </section> : <>
+        <h1 className="text-3xl font-bold tracking-tight">Student verification</h1>
         {completionCta === true && <>
             <p><Link href="/student/profile/complete?redirect=%2Fstudent%2Fverification" className="underline">Complete your student profile (optional)</Link></p>
             <p>Optional details never change your verification status.</p>
         </>}
+        </>}
         {error && <p role="alert" className="text-red-700">{error}</p>}
         {!status && error && <button type="button" className="underline" onClick={() => void retryStatus()}>Retry</button>}
         {message && <p role="status">{message}</p>}
-        {status && <section aria-labelledby="status-overview" className="rounded-2xl border border-slate-200 bg-white p-4">
+        {!showPreview && <>
+        {status && <section aria-labelledby="status-overview" className="rounded-3xl border border-blue-100 bg-white p-6 shadow-sm">
             <h2 id="status-overview" className="text-lg font-semibold">Current status</h2>
             {assurance
                 ? <dl className="mt-1 space-y-1 text-sm text-slate-700">
                     <div className="flex flex-wrap gap-x-2"><dt className="font-semibold">School account:</dt><dd>{schoolAccountLabel(assurance)}</dd></div>
-                    <div className="flex flex-wrap gap-x-2"><dt className="font-semibold">Student status:</dt><dd>{studentStatusLabel(assurance)}</dd></div>
+                    <div className="flex flex-wrap gap-x-2"><dt className="font-semibold">Student status:</dt><dd>{noMethods && assurance.reason === 'awaiting_enrollment' ? 'Pending' : studentStatusLabel(assurance)}</dd></div>
                 </dl>
                 : <div className="mt-1 text-sm text-slate-700">
                     <p>Verification details are temporarily unavailable.</p>
@@ -168,12 +238,13 @@ function VerificationForm() {
                 </div>}
             {status.eligibility.eligible
                 ? <p className="mt-1 text-sm text-slate-700">State: eligible — no action needed.</p>
+                : noMethods ? <p className="mt-4 text-sm text-slate-600">Enrollment verification is not currently available for your school.</p>
                 : <p className="mt-1 text-sm text-slate-700">State: action needed — complete the steps below or <Link href="/help" className="underline">Get verification help</Link>.</p>}
         </section>}
         {!status ? <p>Loading verification…</p> : status.eligibility.eligible ? <>
             <p role="status">Your student eligibility is current.</p>
             <Link href="/marketplace" className="underline">Browse student offers</Link>
-        </> : !status.universityId ? <p>Your school profile is incomplete. Contact support to update your school before verifying.</p> : <>
+        </> : !status.universityId ? <p>Your school profile is incomplete. Contact support to update your school before verifying.</p> : methods === null ? <p>Checking available options…</p> : noMethods ? <Link href="/help" className="block text-blue-700 underline">Get verification help</Link> : <>
             <p>Confirm your school email to prove you control the mailbox. Student discounts need a separate current-enrollment check below.</p>
             <p className="break-words">{status.email}</p>
             <label className="flex gap-3"><input type="checkbox" checked={accepted} disabled={busy || Boolean(grant)} onChange={(event) => setAccepted(event.target.checked)} />{status.notices.verification.text}</label>
@@ -207,6 +278,9 @@ function VerificationForm() {
                 && !registrationAvailable && !microsoftAvailable
                 && <p>The school connection is not yet available for your school — confirming your school email proves mailbox control but cannot unlock discounts.</p>}
         </>}
+        </>}
+        <details open={microsoftAvailable} className="border-t border-slate-200 pt-4">
+        <summary className="cursor-pointer font-semibold">Microsoft connection and permissions</summary>
         <MicrosoftVerificationCard
             available={methods?.some((method) => method.methodType === 'microsoft' && method.isAvailable) === true}
             unavailableReason={methods?.find((method) => method.methodType === 'microsoft')?.reason}
@@ -215,6 +289,7 @@ function VerificationForm() {
             processingGrant={processingGrant}
             onMicrosoftIdentityUnlinked={refreshAfterMicrosoftIdentityUnlink}
         />
+        </details>
         <section aria-labelledby="consent-heading" className="space-y-3 border-t pt-4">
             <h2 id="consent-heading" className="text-lg font-semibold">Verification privacy and consent</h2>
             <p>You can withdraw consent even when your verification has expired. Withdrawing verification consent may end your student eligibility.</p>
@@ -231,7 +306,7 @@ function VerificationForm() {
                     pendingConsents.current.delete(consent.id);
                     setConsents((previous) => previous.map((item) => item.id === consent.id ? { ...item, withdrawnAt: new Date().toISOString() } : item));
                     setGrant(''); setChallenge(''); setOtp(''); setRegistration(''); setAccepted(false); setRetryAt(0);
-                    setStatus(null); setMailboxConfirmed(false); setMethods(null);
+                    setStatus(null); setAssessment(null); setMailboxConfirmed(false); setMethods(null);
                     setMessage('Consent withdrawn.');
                     void loadConsents().catch(() => undefined);
                     await loadStatus();

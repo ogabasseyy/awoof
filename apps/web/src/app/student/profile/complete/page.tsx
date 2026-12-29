@@ -1297,6 +1297,9 @@ function CompletionForm() {
         <Shell onRequestLeave={(href) => requestLeave(href, false)}>
             <h1 className="text-2xl font-bold text-slate-900">{greeting}</h1>
             <p className="mt-1 font-semibold text-slate-900">{isVerified ? 'Add optional academic details' : 'Complete your student profile'}</p>
+            {process.env.NEXT_PUBLIC_ASSESSMENT_SANDBOX === 'true' && process.env.NODE_ENV === 'development' && typeof window !== 'undefined' && window.location.origin === 'http://127.0.0.1:3339'
+                ? <p className="mt-3 text-slate-600">Local trial · Review your course and entry details, then save to check your Awoof assessment. Your live profile stays unchanged.</p>
+                : <>
             <p className="mt-2 text-slate-600">
                 These details help you review your academic profile and an estimated graduation year. They do not verify your enrollment.
             </p>
@@ -1326,6 +1329,7 @@ function CompletionForm() {
                 </p>
             ) : null}
 
+            </>}
             <p role="status" aria-live="polite" className="sr-only">{announce}</p>
             {saveOutcome === 'saved' && <p role="status" className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">Profile saved</p>}
             {saveError && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{saveError}</p>}

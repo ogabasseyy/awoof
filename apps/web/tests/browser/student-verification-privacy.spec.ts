@@ -54,13 +54,13 @@ for (const heldRead of ['status', 'methods'] as const) {
             await page.goto('/student/verification');
             await expect.poll(() => arrived).toBe(true);
             await page.getByRole('button', { name: 'Withdraw verification consent' }).click();
-            await expect(page.getByText('School email verification is currently unavailable. Please contact support.')).toBeVisible();
+            await expect(page.getByText('Enrollment verification is not currently available for your school.')).toBeVisible();
             const settled = page.waitForResponse((response) => response.url().includes(heldRead === 'status' ? '/verification/status' : '/verification/methods/'));
             release(); await settled;
             await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
             await expect(page.getByText('Your student eligibility is current.')).toHaveCount(0);
-            await page.getByRole('checkbox', { name: 'Consent notice' }).check();
-            await expect(page.getByRole('button', { name: 'Send verification code' })).toBeDisabled();
+            await expect(page.getByRole('checkbox', { name: 'Consent notice' })).toHaveCount(0);
+            await expect(page.getByRole('button', { name: 'Send verification code' })).toHaveCount(0);
         } finally { release(); }
     });
 }
