@@ -504,7 +504,19 @@ test('assessment recomputes a corrected entry route even when the saved estimate
             );
             const { rows } = await client.query<AssessmentInput>(assessmentQuery, [userId, sid]);
             assert.deepEqual(assess(rows[0] ?? null, 2028), { decision: 'needs_confirmation', graduation: 2027 });
+            await client.query(
+                `WITH grant_row AS (
+                    INSERT INTO verification_consents (user_id, kind, university_id, notice_version)
+                    VALUES ($1, 'processing', $2, 'verification-v1') RETURNING id
+                 )
+                 INSERT INTO microsoft_verification_consents
+                    (user_id, university_id, processing_grant_id, provider_policy_version, notice_version, mode, scopes)
+                 SELECT $1, $2, id, 1, 'microsoft-v1', 'identity_only', ARRAY['openid'] FROM grant_row`,
+                [userId, universityId],
+            );
+            assert.equal((await client.query(assessmentQuery, [userId, sid])).rowCount, 1);
             for (const change of [
+                'UPDATE microsoft_verification_consents SET withdrawn_at=clock_timestamp() WHERE university_id=$1',
                 'UPDATE universities SET is_active=false WHERE id=$1',
                 'UPDATE institution_login_domains SET is_active=false WHERE university_id=$1',
                 'DELETE FROM institution_login_domain_providers WHERE university_id=$1',

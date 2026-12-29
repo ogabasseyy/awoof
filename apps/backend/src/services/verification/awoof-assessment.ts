@@ -25,7 +25,8 @@ LEFT JOIN student_academic_profiles p ON p.user_id=u.id AND p.student_id=s.id
 WHERE u.id=$1 AND u.active_session_id=$2 AND u.deleted_at IS NULL AND u.role='student'
   AND u.active_session_issued_at BETWEEN now()-interval '24 hours' AND now()
   AND NOT EXISTS (SELECT 1 FROM eligibility_evidence e WHERE e.student_id=s.id)
-  AND NOT EXISTS (SELECT 1 FROM verification_consents c WHERE c.user_id=u.id AND c.withdrawn_at IS NOT NULL)`;
+  AND NOT EXISTS (SELECT 1 FROM verification_consents c WHERE c.user_id=u.id AND c.withdrawn_at IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM microsoft_verification_consents mc WHERE mc.user_id=u.id AND mc.withdrawn_at IS NOT NULL)`;
 
 export type AssessmentInput = EstimateInput & { cohort: number | null };
 export function assess(row: AssessmentInput | null, year = new Date().getUTCFullYear()) {
