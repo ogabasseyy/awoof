@@ -48,6 +48,7 @@ function VerificationForm() {
     const [nextCursor, setNextCursor] = useState<string | null>(null);
     const [status, setStatus] = useState<VerificationStatus | null>(null);
     const [methods, setMethods] = useState<Array<{ methodType: string; isAvailable: boolean; reason?: string }> | null>(null);
+    const [permissionsOpen, setPermissionsOpen] = useState<boolean | null>(null);
     const [accepted, setAccepted] = useState(false);
     const [mailboxConfirmed, setMailboxConfirmed] = useState(false);
     const [grant, setGrant] = useState('');
@@ -117,6 +118,8 @@ function VerificationForm() {
         // Do not leave a Microsoft-derived positive banner visible while the
         // owner-status read is in flight. The server remains authoritative for
         // independent email evidence and any other verification method.
+        // Clearing methods during a refresh must not hide the outcome or its retry control.
+        setPermissionsOpen(true);
         ++statusRead.current;
         setStatus(null); setAssessment(null); setMethods(null);
         await loadStatus();
@@ -279,7 +282,9 @@ function VerificationForm() {
                 && <p>The school connection is not yet available for your school — confirming your school email proves mailbox control but cannot unlock discounts.</p>}
         </>}
         </>}
-        <details open={microsoftAvailable} className="border-t border-slate-200 pt-4">
+        <details open={permissionsOpen ?? microsoftAvailable}
+            onToggle={(event) => setPermissionsOpen(event.currentTarget.open)}
+            className="border-t border-slate-200 pt-4">
         <summary className="cursor-pointer font-semibold">Microsoft connection and permissions</summary>
         <MicrosoftVerificationCard
             available={methods?.some((method) => method.methodType === 'microsoft' && method.isAvailable) === true}

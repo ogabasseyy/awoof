@@ -469,6 +469,16 @@ test('assessment recomputes a corrected entry route even when the saved estimate
                  SELECT $1, 'microsoft', 'https://issuer.example', 'example', true, now() + interval '1 day', 30, id FROM approver`,
                 [universityId, `review-${uniqueLabel()}@example.invalid`],
             );
+            await client.query(
+                `INSERT INTO institution_login_domains (domain, university_id)
+                 VALUES ('live.unilag.edu.ng', $1)`, [universityId],
+            );
+            await client.query(
+                `INSERT INTO institution_login_domain_providers (domain, university_id, provider, policy_id)
+                 SELECT 'live.unilag.edu.ng', university_id, provider, id
+                 FROM institution_login_policies WHERE university_id=$1 AND provider='microsoft'`,
+                [universityId],
+            );
             const identity = await client.query<{ id: string }>(
                 `INSERT INTO student_auth_identities (user_id, university_id, provider, issuer, subject, observed_email)
                  VALUES ($1, $2, 'microsoft', 'https://issuer.example', $3, $4) RETURNING id`,
@@ -494,6 +504,18 @@ test('assessment recomputes a corrected entry route even when the saved estimate
             );
             const { rows } = await client.query<AssessmentInput>(assessmentQuery, [userId, sid]);
             assert.deepEqual(assess(rows[0] ?? null, 2028), { decision: 'needs_confirmation', graduation: 2027 });
+            for (const change of [
+                'UPDATE universities SET is_active=false WHERE id=$1',
+                'UPDATE institution_login_domains SET is_active=false WHERE university_id=$1',
+                'DELETE FROM institution_login_domain_providers WHERE university_id=$1',
+                'UPDATE institution_login_policies SET enabled=false, approved_by=NULL WHERE university_id=$1',
+            ]) {
+                await client.query('SAVEPOINT authority');
+                await client.query(change, [universityId]);
+                const result = await client.query(assessmentQuery, [userId, sid]);
+                assert.equal(result.rowCount, 0, change);
+                await client.query('ROLLBACK TO SAVEPOINT authority');
+            }
         } finally {
             await client.query('ROLLBACK');
         }

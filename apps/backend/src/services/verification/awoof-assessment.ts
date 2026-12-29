@@ -9,12 +9,16 @@ SELECT CASE WHEN lower(u.email) ~ '^[0-9]{9}@live[.]unilag[.]edu[.]ng$'
        CASE WHEN p.entry_route_state='supplied' THEN p.entry_route END AS "entryRoute"
 FROM users u
 JOIN students s ON s.user_id=u.id AND s.status='active'
-JOIN universities un ON un.id=s.university_id AND lower(un.shortcode)='unilag'
+JOIN universities un ON un.id=s.university_id AND un.is_active AND lower(un.shortcode)='unilag'
 JOIN student_auth_identities i ON i.id=u.active_session_auth_identity_id
   AND i.user_id=u.id AND i.university_id=un.id AND i.revoked_at IS NULL
   AND i.provider='microsoft' AND lower(i.observed_email)=lower(u.email)
 JOIN institution_login_policies l ON l.university_id=un.id AND l.provider=i.provider
-  AND l.issuer=i.issuer AND l.enabled AND l.approved_until>now()
+  AND l.issuer=i.issuer AND l.enabled AND l.approved_by IS NOT NULL AND l.approved_until>clock_timestamp()
+JOIN institution_login_domain_providers m ON m.policy_id=l.id
+  AND m.university_id=l.university_id AND m.provider=l.provider
+JOIN institution_login_domains d ON d.domain=m.domain AND d.university_id=m.university_id
+  AND d.is_active AND d.domain=split_part(lower(btrim(i.observed_email)), '@', 2)
 LEFT JOIN student_academic_profiles p ON p.user_id=u.id AND p.student_id=s.id
   AND p.canonical_institution_id=un.id AND p.observed_identity_version=s.identity_version
   -- A stale saved graduation estimate does not invalidate the current inputs.

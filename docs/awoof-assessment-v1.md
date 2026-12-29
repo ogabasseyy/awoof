@@ -4,7 +4,7 @@ Awoof can demonstrate an independent estimate for a University of Lagos account.
 
 ## Criteria for the demonstration
 
-1. Require an active student account and a recent Microsoft session (within 24 hours), bound to the same account, university and email under an enabled, unexpired issuer policy. The private pilot recognises nine digits at live.unilag.edu.ng.
+1. Require an active student account and a recent Microsoft session (within 24 hours), bound to the same account, university and email under an enabled, approved and unexpired issuer policy. Recheck the university, domain and provider mapping at preview and checkout. The private pilot recognises nine digits at live.unilag.edu.ng.
 2. Compare the first two digits, interpreted as a 20xx cohort for this pilot, with the stated entry year. This is a hypothesis to validate with UNILAG. Do not infer a course from department codes.
 3. Recompute the expected graduation year from the reviewed Nigerian programme and entry route. Ignore student-edited graduation dates. Include the graduation calendar year. A matching year within the window returns likely_student. Missing information produces no receipt. Conflicts and elapsed windows require confirmation. Delays, transfers and interrupted studies can invalidate the estimate.
 4. Exclude previous evidence and withdrawals from this limited pilot for separate review. Do not override existing verification decisions.
