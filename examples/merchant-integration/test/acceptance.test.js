@@ -96,3 +96,41 @@ for (const scenario of ['no code', 'mode change', 'same assessment']) {
     }
   });
 }
+
+test('legacy untagged starter sessions resume, claim, exchange and report only in enrollment mode', async () => {
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const merchantOrigin = 'http://127.0.0.1:4100';
+  const browserNonce = 'b'.repeat(64);
+  const legacy = { id: 'legacy', checkout: 'previous', productId, nonceHash: nonceHash(browserNonce), expiresAt: Date.now() + 60000 };
+  const post = (path, body) => fetch(origin + path, { method: 'POST', redirect: 'manual', body,
+    headers: { Origin: origin, Connection: 'close', Authorization: 'Bearer awoof_synthetic_local_only' } });
+  const assessment = { assuranceMethod: 'awoof_assessment_v1', sandbox: true, enrollmentConfirmed: false, decision: 'likely_student' };
+  for (const signal of [assessment, undefined]) {
+    const app = createSimulator({ origin, merchantOrigin, dbPath: ':memory:', assessment: signal });
+    try {
+      await listen(app.server, port);
+      app.store.put(legacy.id, legacy);
+      const resume = await post('/api/merchant-verification/claim-sessions', JSON.stringify({
+        merchantCheckoutId: legacy.checkout, productId, origin: merchantOrigin, browserNonceHash: legacy.nonceHash,
+      }));
+      assert.equal(resume.status, signal ? 409 : 200);
+      const claim = await post('/synthetic/claim', new URLSearchParams({ session: legacy.id, scenario: 'eligible' }));
+      if (signal) { assert.equal(claim.status, 403); continue; }
+      const code = new URL(claim.headers.get('location')).searchParams.get('assertion');
+      app.store.put(legacy.id, { ...legacy, code });
+      const exchange = await post('/api/merchant-verification/exchange', JSON.stringify({
+        merchantCheckoutId: legacy.checkout, campaignId: legacy.checkout, browserNonce, idempotencyKey: 'demo', code,
+      }));
+      assert.equal(exchange.status, 200);
+      const receipt = (await exchange.json()).data;
+      assert.equal(receipt.assuranceMethod, 'enrollment');
+      app.store.put(legacy.id, { ...legacy, code, receipt });
+      const report = await post('/api/vendors/transactions/report', JSON.stringify({
+        productId, benefitAuthorizationId: receipt.benefitAuthorizationId, amount: 80000,
+        paymentGateway: 'other', paymentReference: 'synthetic_legacy',
+      }));
+      assert.equal(report.status, 200);
+    } finally { await close(app); }
+  }
+});
