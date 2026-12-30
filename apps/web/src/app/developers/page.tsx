@@ -44,7 +44,7 @@ export default function DevelopersPage() {
 const client = new AwoofPartnerClient({
   apiOrigin: process.env.AWOOF_API_ORIGIN,
   webOrigin: process.env.AWOOF_WEB_ORIGIN,
-  privateKey: process.env.AWOOF_SERVER_KEY
+  privateKey: process.env.AWOOF_PRIVATE_KEY
 });
 // Load attempt and eligibleFoodKobo from your server-side cart.
 const receipt = await client.verifyEnrollment({

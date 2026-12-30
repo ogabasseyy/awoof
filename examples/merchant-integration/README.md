@@ -1,5 +1,8 @@
 # Runnable merchant reference
 
+**Already handle your own discounts?** See the verifyEnrollment walkthrough in packages/partner-sdk/README.md. It uses AWOOF_PRIVATE_KEY and an approved student handoff. The product checkout below is a separate example.
+
+
 This dependency-free Node 24 example demonstrates the hosted redirect, fixed callback, server-side exchange, trusted product price, independent merchant Paystack test initialization/confirmation, payment reporting and reconciliation. SQLite retains checkout state across restarts. The local synthetic simulator is deliberately separate from real student verification: it performs no login, consent, institutional enrollment checks or real payment. Passing its tests does not prove real-backend deployment, partner approval or a functioning merchant checkout.
 
 The reference is a single-process local integration example, not a production merchant application. It supports one active checkout cookie per browser; starting a second checkout replaces that cookie. Keep the original checkout state for reconciliation. Production systems need their own authenticated carts, multi-tab behavior, background reconciliation, shared durable storage, operational retention/deletion rules, refund/dispute ledger and HTTPS hosting. This example is not a widget and never asks your merchant backend to obtain a student JWT.

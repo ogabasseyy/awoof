@@ -103,3 +103,14 @@ test('published starter archive normalizes ownership, timestamps and gzip metada
     assert.equal(octal(136, 12), starterArchiveEpoch);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('the verification-only quickstart and starter agree on server configuration', () => {
+  const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  const guide = read('apps/web/src/app/developers/page.tsx');
+  assert.match(guide, /privateKey: process\.env\.AWOOF_PRIVATE_KEY\b/);
+  for (const path of ['packages/partner-sdk/README.md', 'examples/merchant-integration/README.md']) {
+    const text = read(path);
+    assert.match(text, /verifyEnrollment/);
+    assert.match(text, /AWOOF_PRIVATE_KEY/);
+  }
+});

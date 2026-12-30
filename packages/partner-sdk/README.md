@@ -13,7 +13,25 @@ const awoof = new AwoofPartnerClient({
 
 Origins are bare HTTPS origins. HTTP is available only for explicitly allowed loopback simulation. Credentialed API requests never follow redirects and time out after 15 seconds; ambiguous timeouts are not automatically retried. `AwoofApiError` exposes the HTTP status and response body for controlled server-side reconciliation. Never log keys, assertion codes, nonce values or full callback URLs.
 
-The supported hosted flow:
+## Verification only for your own offer
+
+Use this path when your app funds and applies its own offer, including a delivery promotion, ticket or subscription. Obtain an approved student handoff, merchant ID, allowed origin, private key and institution coverage from Awoof first. There is no general self-service verification URL. The local product simulator below does not implement this handoff.
+
+1. Create a unique campaignId and idempotencyKey on your server. Persist them with the signed-in customer, cart or booking version, exact agreed purpose, one-time callback state and a short expiry.
+2. In the approved handoff Awoof obtains student consent for your merchant, origin and purpose, and issues an assertion without a product. Never ask the student for credentials or tokens. Validate the returning state, session and expiry against the saved attempt.
+3. Exchange the single-use code on your server within two minutes. Keep it out of logs. Use the client configured above.
+
+```js
+const receipt = await awoof.verifyEnrollment({
+  code, campaignId: attempt.campaignId,
+  idempotencyKey: attempt.idempotencyKey, purpose: attempt.purpose
+});
+```
+
+4. Enforce your institution policy against institutionId. Atomically lock the attempt and cart, check the unchanged version and campaign limits for merchantSubject, and store a unique receiptId with the price change. For a 10% food offer, subtract Math.floor(eligibleFoodKobo / 10) from the total. With 500000 kobo of food and 60000 of delivery the resulting total is 510000. Your server controls the discount. No Awoof product, voucher, payment or transaction report is involved.
+5. On a timeout retry only the identical exchange. A committed retry returns the original receipt, so never use it for a new purchase. For a changed booking or renewal obtain fresh evidence. If verification fails, offer a new attempt or ask before proceeding at regular price. Distinguish an outage from an ineligible result.
+
+## Hosted product checkout
 
 1. Generate a random browser nonce on your server and set a host-only `Secure; HttpOnly; SameSite=Lax; Path=/` cookie. Persist a unique checkout, nonce hash, product, agreed price and stable exchange idempotency key. The reference omits `Secure` only in its explicitly synthetic loopback mode.
 2. `createClaimSession({ productId, merchantCheckoutId, browserNonce, origin })` sends the nonce's SHA-256 hex hash to `/api/merchant-verification/claim-sessions`. Persist the returned session and reuse the same checkout/nonce for an exact creation retry.
