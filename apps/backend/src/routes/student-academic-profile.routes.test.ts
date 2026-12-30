@@ -551,3 +551,40 @@ test('pre-auth flood ceiling counts non-student role rejections', async () => {
         assert.equal(capped.status, 429);
     });
 });
+
+test('assessment sandbox requires a bound student session and never accepts client academic overrides', async () => {
+    const { config } = await import('../config/env.js');
+    const previous = process.env.AWOOF_ASSESSMENT_SANDBOX;
+    const original = { ...config.academicProfile };
+    try {
+        delete process.env.AWOOF_ASSESSMENT_SANDBOX;
+        const path = '/academic-profile/assessment-preview';
+        await withServer(createStudentAcademicProfileRouter(), async base => {
+            assert.equal((await fetch(base + path)).status, 404);
+        });
+        process.env.AWOOF_ASSESSMENT_SANDBOX = 'true';
+        Object.assign(config.academicProfile, { enabled: true, retentionDays: 30 });
+        await withServer(createStudentAcademicProfileRouter(), async base => {
+            assert.equal((await fetch(base + path)).status, 401);
+            const session = db.getPool();
+            db.getPool = () => ({
+                query: async (sql: string, args: string[]) => {
+                    if (!sql.includes('institution_login_policies')) return session.query(sql, args);
+                    assert.deepEqual(args, [ACTOR_ID, SID]);
+                    return { rows: [{ cohort: 2021, programmeId: null, entryYear: null, entryRoute: null }] };
+                },
+            } as never);
+            const headers = { authorization: 'Bearer ' + studentToken() };
+            const response = await fetch(base + path + '?entryYear=2026&userId=other', { headers });
+            assert.equal(response.status, 200);
+            assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+            assert.deepEqual(await response.json(), { data: { decision: 'incomplete', checkoutAvailable: false, preview: null } });
+            config.academicProfile.enabled = false;
+            assert.equal((await fetch(base + path, { headers })).status, 403);
+        });
+    } finally {
+        Object.assign(config.academicProfile, original);
+        if (previous === undefined) delete process.env.AWOOF_ASSESSMENT_SANDBOX;
+        else process.env.AWOOF_ASSESSMENT_SANDBOX = previous;
+    }
+});

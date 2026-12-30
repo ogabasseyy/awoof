@@ -213,7 +213,7 @@ for (const completed of [false, true]) {
     });
 }
 
-test('renewal disables email when the current domain is not approved despite institutional availability', async ({ page }) => {
+test('renewal hides email when the current domain is not approved despite institutional availability', async ({ page }) => {
     await installSyntheticApi(page); await seedSession(page, 'student');
     let requestCalls = 0;
     await page.route(`${apiOrigin}/api/verification/status`, (route) => route.fulfill({ json: { data: {
@@ -225,9 +225,9 @@ test('renewal disables email when the current domain is not approved despite ins
         return route.fulfill({ json: { data: { items: [], nextCursor: null } }, headers: { 'access-control-allow-origin': '*' } });
     });
     await page.route(`${apiOrigin}/api/verification/email/request`, (route) => { requestCalls += 1; return route.fulfill({ status: 400, json: {} }); });
-    await page.goto('/student/verification'); await page.getByRole('checkbox', { name: 'I agree to verification.' }).check();
-    await expect(page.getByRole('button', { name: 'Send verification code' })).toBeDisabled();
-    await expect(page.getByText('School email verification is currently unavailable. Please contact support.')).toBeVisible();
+    await page.goto('/student/verification');
+    await expect(page.getByText('Enrollment verification is not currently available for your school.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send verification code' })).toHaveCount(0);
     expect(requestCalls).toBe(0);
 });
 

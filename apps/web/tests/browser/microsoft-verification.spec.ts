@@ -82,13 +82,18 @@ async function start(page: Page) {
   void page.getByRole('button', { name: 'Continue with Microsoft' }).click({ noWaitAfter: true }).catch(() => undefined);
 }
 
-async function loadAuthenticatedVerification(page: Page) {
+async function openMicrosoftPermissions(page: Page) {
+  await page.getByText('Microsoft connection and permissions', { exact: true }).click();
+}
+
+async function loadAuthenticatedVerification(page: Page, providerDisabled = false) {
   await page.goto('/student/verification');
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), sessionStorageKey)).toContain('student-access');
   await expect.poll(async () => {
     const response = await page.evaluate(async (url) => (await (await fetch(url, { credentials: 'include' })).json()).data, `${apiOrigin}/api/__fixture/evidence`);
     return response.observedPaths.includes('GET /api/auth/me');
   }).toBe(true);
+  if (providerDisabled) await openMicrosoftPermissions(page);
   await expect(page.getByRole('heading', { name: 'Connect a Microsoft school account' })).toBeVisible();
 }
 
@@ -445,7 +450,7 @@ test('successful finish with a failed status reload keeps the linked result and 
 
 test('global Microsoft disablement hides start while owner history and school email remain independently usable', async ({ page }) => {
   await seedStudent(page, 'globally-off-browser-session', 'student-access:account-b:global-off');
-  await loadAuthenticatedVerification(page);
+  await loadAuthenticatedVerification(page, true);
   await expect(page.getByRole('button', { name: 'Continue with Microsoft' })).toHaveCount(0);
   await expect(page.getByText('Microsoft connections are temporarily unavailable.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Microsoft consent history' })).toBeVisible();
@@ -456,7 +461,7 @@ test('global Microsoft disablement hides start while owner history and school em
 
 test('off-flag owner can unlink a discovered connection without changing independent email eligibility', async ({ page }) => {
   await seedStudent(page, 'unlink-off-browser-session', 'student-access:account-b:global-off');
-  await loadAuthenticatedVerification(page);
+  await loadAuthenticatedVerification(page, true);
   await expect(page.getByRole('heading', { name: 'Microsoft connections' })).toBeVisible();
   await page.getByRole('button', { name: 'Unlink Microsoft connection' }).click();
   await expect(page.getByText(/Remove this Microsoft connection/)).toBeVisible();
@@ -468,7 +473,7 @@ test('off-flag owner can unlink a discovered connection without changing indepen
 
 test('an unlink error retains the session-scoped confirmation for an explicit retry', async ({ page }) => {
   await seedStudent(page, 'unlink-error-browser-session', 'student-access:account-b:global-off:unlink-error');
-  await loadAuthenticatedVerification(page);
+  await loadAuthenticatedVerification(page, true);
   await page.getByRole('button', { name: 'Unlink Microsoft connection' }).click();
   await page.getByRole('button', { name: 'Unlink Microsoft' }).click();
   await expect(page.getByText('Microsoft connection is unavailable. Please try again.')).toBeVisible();
@@ -478,7 +483,7 @@ test('an unlink error retains the session-scoped confirmation for an explicit re
 
 test('a successful unlink keeps its result while a failed owner-status refresh can be retried', async ({ page }) => {
   await seedStudent(page, 'unlink-refresh-browser-session', 'student-access:account-b:global-off:status-failure');
-  await loadAuthenticatedVerification(page);
+  await loadAuthenticatedVerification(page, true);
   await page.getByRole('button', { name: 'Unlink Microsoft connection' }).click();
   await page.getByRole('button', { name: 'Unlink Microsoft' }).click();
   await expect(page.getByText(/Microsoft connection removed\. Your independent school-email verification was not changed/)).toBeVisible();
@@ -601,7 +606,7 @@ test('a delayed old-owner identity read cannot populate after account replacemen
   try {
     await page.goto('/__fixture-storage-tab');
     await seedStudent(page, 'identity-old-browser-session', 'student-access:global-off');
-    await loadAuthenticatedVerification(page);
+    await loadAuthenticatedVerification(page, true);
     await expect(page.getByText('Connected — Synthetic approved institution A')).toBeVisible();
     await page.getByRole('button', { name: 'Unlink Microsoft connection' }).click();
     await expect(page.getByText(/Remove this Microsoft connection/)).toBeVisible();
@@ -611,8 +616,9 @@ test('a delayed old-owner identity read cannot populate after account replacemen
     await expect.poll(async () => (await evidence(page)).identityReadEvents).toContainEqual(expect.objectContaining({ userId: '00000000-0000-4000-8000-000000000001', delayed: true, delivered: false }));
 
     await seedStudent(replacement, 'identity-new-browser-session', 'student-access:account-b:global-off');
-    await loadAuthenticatedVerification(replacement);
+    await loadAuthenticatedVerification(replacement, true);
     await expect(page.getByText('student-b@approved.test').first()).toBeVisible();
+    await openMicrosoftPermissions(page);
     await expect(page.getByText(/Remove this Microsoft connection/)).toHaveCount(0);
 
     await fixtureControl(replacement, '/api/__fixture/release-delayed-identities');
