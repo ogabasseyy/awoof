@@ -705,10 +705,12 @@ test('durable feed survives restart, stops on a stale snapshot and emits a heart
     await assert.rejects(readSnapshots(s.db, s.pool, now + 121000));
     const controller = new AbortController();
     const restarted = new RewardWorker(s.db, s.engine(), s.rail);
+    let observed;
     await restarted.run(controller.signal, () => readSnapshots(s.db, s.pool), async (report) => {
-        assert.deepEqual(report, { failed: false, review: 0, unresolved: 0 });
+        observed = report;
         controller.abort();
     });
+    assert.deepEqual(observed, { failed: false, review: 0, unresolved: 0 });
     assert.equal(s.sent.length, 1);
 });
 

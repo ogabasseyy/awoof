@@ -58,13 +58,18 @@ test('checkout feed refuses live and unrelated merchant bindings before retrieva
     key: 'sk_test_' + 'x'.repeat(24),
     merchant: 'qa-travel',
     connectionId: 'qa-travel',
+    merchantCheckoutId: '1'.repeat(32),
   })
   const fetch = t.mock.method(globalThis, 'fetch', () => {
     throw Error('unexpected request')
   })
-  for (const mode of ['live', 'test'])
-    await assert.rejects(
-      source({ mode, gateway: 'paystack', merchant: 'qa-electronics', connectionId: 'qa-travel' }),
-    )
+  const order = {
+    mode: 'test', gateway: 'paystack', merchant: 'qa-travel', connectionId: 'qa-travel',
+    paymentRef: 'awoof-qa-' + 'a'.repeat(32), grossMinor: 5000,
+  }
+  await assert.rejects(source({ ...order, mode: 'live' }))
+  await assert.rejects(source({ ...order, merchant: 'qa-electronics' }))
   assert.equal(fetch.mock.callCount(), 0)
+  await assert.rejects(source(order))
+  assert.equal(fetch.mock.callCount(), 1)
 })

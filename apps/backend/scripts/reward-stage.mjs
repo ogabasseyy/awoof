@@ -1,3 +1,4 @@
+import { runStageWorker } from './reward-stage-run.mjs'
 // Isolated single-host rehearsal. No network payout adapter exists in this process.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -74,14 +75,11 @@ async function main() {
     }
     const controller = new AbortController()
     for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => controller.abort())
-    await worker.run(controller.signal, load, async (summary) => {
-      await report(summary)
-      if (mode === 'once') {
-        console.log(JSON.stringify(summary))
-        controller.abort()
-        if (summary.failed || summary.unresolved || summary.review) process.exitCode = 1
-      }
-    })
+    const summary = await runStageWorker(worker, controller, mode, load, report)
+    if (mode === 'once') {
+      console.log(JSON.stringify(summary))
+      if (summary.failed || summary.unresolved || summary.review) process.exitCode = 1
+    }
   } finally {
     await db.end()
   }
