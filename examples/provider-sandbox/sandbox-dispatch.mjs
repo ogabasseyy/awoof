@@ -19,12 +19,13 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
     ? JSON.parse(process.env.AWOOF_TEST_THRESHOLD)
     : [{ amount: 1000000, reference: randomUUID(), merchantCheckoutId: randomUUID() }]
   const cross = process.env.AWOOF_TEST_CROSS_MERCHANT
+  const merchants = ['qa-electronics', 'qa-travel']
   if (cross !== undefined) {
     assert.equal(cross, '1')
     assert.ok(threshold)
     assert.deepEqual(
       orders.map((o) => o.merchant),
-      ['qa-electronics', 'qa-travel'],
+      merchants,
     )
   }
   if (threshold) {
@@ -53,8 +54,9 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
   t.after(() => db.end())
   await db.query('INSERT INTO reward_test_pools (id,available) VALUES ($1,$2)', [pool, amount])
   const ids = []
-  for (const order of orders) {
-    const surcharge = threshold ? await provider.verifyCheckout(order) : 0
+  for (const [index, order] of orders.entries()) {
+    const expectedMerchant = cross ? merchants[index] : undefined
+    const surcharge = threshold ? await provider.verifyCheckout(order, expectedMerchant) : 0
     const funding = (order.amount * 6) / 100
     const ledger = new RewardLedger(db, Date.now, rail)
     const scope = {
@@ -67,7 +69,7 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
     const id = await ledger.commit({
       ...binding,
       rewardAccount,
-      merchant: cross ? order.merchant : pool,
+      merchant: expectedMerchant ?? pool,
       ...(cross && { payoutNetwork: 'qa-shared' }),
       pool,
       recipient,

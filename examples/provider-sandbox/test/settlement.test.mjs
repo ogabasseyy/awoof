@@ -114,6 +114,11 @@ test('threshold checkout binds the test charge to its order and excludes fees', 
   )
   assert.equal(await provider.verifyCheckout(order), 1219)
   await assert.rejects(provider.verifyCheckout({ ...order, merchant: 'qa-travel' }))
+  const travel = { ...order, merchant: 'qa-travel' }
+  change = { metadata: { ...data.metadata, merchant: 'qa-travel' } }
+  await assert.rejects(provider.verifyCheckout(travel))
+  await assert.rejects(provider.verifyCheckout(travel, 'qa-electronics'))
+  assert.equal(await provider.verifyCheckout(travel, 'qa-travel'), 1219)
   for (change of [
     { domain: 'live' },
     { status: 'reversed' },
