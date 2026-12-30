@@ -45,11 +45,12 @@ CREATE INDEX reward_test_evidence ON reward_test_effects (reward_id);
 -- One durable instruction per obligation. Never implicitly resubmit an ambiguous transfer.
 CREATE TABLE reward_test_outbox (
     reward_id uuid PRIMARY KEY REFERENCES reward_test_orders,
-    reference uuid UNIQUE NOT NULL,
+    reference uuid NOT NULL,
     amount bigint NOT NULL CHECK (amount > 0),
     fee bigint NOT NULL CHECK (fee >= 0),
     status text NOT NULL CHECK (status IN ('processing','success','failed','reversed'))
 );
+CREATE INDEX reward_test_reference ON reward_test_outbox(reference);
 CREATE TABLE reward_test_journal (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     reward_id uuid NOT NULL REFERENCES reward_test_orders,

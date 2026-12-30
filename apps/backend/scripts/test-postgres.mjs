@@ -136,6 +136,10 @@ try {
     if (mode.label === 'source' && !process.argv.includes('--benefit-browser')) {
         mode.testArgs.push(join(backendRoot, '../../examples/provider-sandbox/reward-postgres.mjs'));
     }
+    if (process.argv.includes('--paystack-test-dispatch')) {
+        if (mode.label !== 'source' || process.argv.length !== 3) throw new Error('Standalone sandbox only');
+        mode.testArgs = ['--test', join(backendRoot, '../../examples/provider-sandbox/sandbox-dispatch.mjs')];
+    }
     const result = spawnSync(mode.runner, mode.testArgs, { cwd: backendRoot, encoding: 'utf8', timeout: 300_000, env: childEnvironment });
     process.stdout.write(result.stdout || '');
     process.stderr.write(result.stderr || '');

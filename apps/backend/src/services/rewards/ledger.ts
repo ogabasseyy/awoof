@@ -13,6 +13,8 @@ import {
     type Transfer,
 } from './policy.js';
 
+const MIN_PAYOUT_KOBO = 5000;
+
 export interface Instruction {
     pool: string;
     reference: string;
@@ -23,7 +25,7 @@ export interface Instruction {
 }
 export type Receipt = Instruction & { status: Transfer['status'] };
 export interface Rail {
-    mode: 'synthetic';
+    mode: 'synthetic' | 'sandbox';
     pool: string;
     send(instruction: Readonly<Instruction>): Promise<void>;
     lookup(instruction: Readonly<Instruction>): Promise<Receipt | undefined>;
@@ -103,7 +105,43 @@ export class RewardLedger {
     constructor(
         private readonly db: Pool,
         private readonly clock: () => number = Date.now,
+        private readonly sandbox?: Rail,
     ) {}
+
+    private allowed(rail: Rail) {
+        return this.sandbox ? rail === this.sandbox && rail.mode === 'sandbox' : rail.mode === 'synthetic';
+    }
+
+    // Recheck durable instructions after a restart or reversal. Never send during recovery.
+    async recover(rail: Rail) {
+        if (!this.allowed(rail)) throw Error('Unbound payout rail');
+        const attempts = await this.db.query<{ ids: string[] }>(
+            `
+          SELECT array_agg(o.id ORDER BY o.id) AS ids FROM reward_test_orders o JOIN reward_test_outbox p ON o.id=p.reward_id
+          WHERE o.pool=$1 AND p.status IN ('processing','success') GROUP BY p.reference`,
+            [rail.pool],
+        );
+        const unresolved = new Set<string>();
+        for (const { ids } of attempts.rows) {
+            try {
+                if (await this.reconcile(ids[0]!, rail)) continue;
+            } catch {
+                // A missing lookup affects every member of the same payout.
+            }
+            for (const id of ids) unresolved.add(id);
+        }
+        const cases = await this.db.query<{ id: string; amount: number; state: string }>(
+            `
+          SELECT id, (projection->>'recovery')::float8 AS amount,
+            CASE WHEN id=ANY($2::uuid[]) AND p.status IN ('processing','success')
+                 THEN 'unconfirmed' ELSE projection->>'state' END AS state
+          FROM reward_test_orders o LEFT JOIN reward_test_outbox p ON p.reward_id=o.id WHERE o.pool=$1 AND
+          (projection->>'state' IN ('processing','review') OR id=ANY($2::uuid[])) ORDER BY id`,
+            [rail.pool, [...unresolved]],
+        );
+        return cases.rows;
+    }
+
     private async tx<T>(fn: (c: PoolClient) => Promise<T>) {
         const c = await this.db.connect();
         try {
@@ -240,7 +278,7 @@ export class RewardLedger {
     async run(rail: Rail, signal: AbortSignal, intervalMs = 30000, onUnresolved?: (ids: string[]) => void) {
         if (!Number.isSafeInteger(intervalMs) || intervalMs < 10 || intervalMs > 2147483647)
             throw Error('Invalid interval');
-        if (rail.mode !== 'synthetic') throw Error('Synthetic payouts only');
+        if (!this.allowed(rail)) throw Error('Unbound payout rail');
         while (!signal.aborted) {
             const unresolved = await this.tick(rail, signal).catch(() => [rail.pool]);
             if (unresolved.length) onUnresolved?.(unresolved);
@@ -259,51 +297,114 @@ export class RewardLedger {
     // Reservation is the dispatch boundary. Only the transaction that created the row can send.
     private async reserve(id: string, rail: Rail) {
         return this.tx(async (c) => {
-            const row = await locked(c, id);
-            const o = row.terms;
-            if (o.pool !== rail.pool || rail.mode !== 'synthetic') throw Error('Wrong payout rail');
+            const anchor = (await c.query<Row>('SELECT * FROM reward_test_orders WHERE id=$1', [id])).rows[0];
+            if (!anchor || anchor.terms.pool !== rail.pool || !this.allowed(rail))
+                throw Error('Wrong payout rail');
+            const o = anchor.terms;
+            // Order terms are immutable. Never infer shared ownership from a bank destination.
+            const candidates = (
+                await c.query<Row>(
+                    `SELECT o.* FROM reward_test_orders o WHERE o.pool=$1 AND (o.id=$2 OR
+                  (o.terms->>'rewardAccount'=$3 AND o.terms->>'recipient'=$4
+                   AND o.terms->>'merchant'=$5 AND o.terms->>'connectionId'=$6
+                   AND o.terms->>'currency'=$7 AND o.terms->>'feeMinor'=$8
+                   AND NOT o.blocked AND o.projection->>'state' IN ('pending','available')
+                   AND NOT EXISTS (SELECT 1 FROM reward_test_outbox p WHERE p.reward_id=o.id)))`,
+                    [
+                        o.pool,
+                        id,
+                        o.rewardAccount ?? null,
+                        o.recipient,
+                        o.merchant,
+                        o.connectionId,
+                        o.currency,
+                        String(o.feeMinor),
+                    ],
+                )
+            ).rows;
+            candidates.sort(
+                (a, b) => a.terms.attemptRef.localeCompare(b.terms.attemptRef) || a.id.localeCompare(b.id),
+            );
+            const parts: { row: Row; amount: number }[] = [];
+            let amount = 0;
+            for (const candidate of candidates) {
+                const row = await locked(c, candidate.id);
+                const next = await refresh(c, row, this.clock());
+                if (row.id === id && next.balances.reserved > 0) {
+                    await c.query('UPDATE reward_test_orders SET last_scan=clock_timestamp() WHERE id=$1', [
+                        id,
+                    ]);
+                    return 'lookup' as const;
+                }
+                if (next.state !== 'available') continue;
+                if (amount + next.cashback > 1_000_000_000_000) continue;
+                parts.push({ row, amount: next.cashback });
+                amount += next.cashback;
+            }
             await c.query('UPDATE reward_test_orders SET last_scan=clock_timestamp() WHERE id=$1', [id]);
-            const next = await refresh(c, row, this.clock());
-            if (next.balances.reserved > 0) return 'lookup' as const;
-            if (next.state !== 'available') return;
-            const cost = next.cashback + o.feeMinor;
+            if (amount < MIN_PAYOUT_KOBO || !parts.some((p) => p.row.id === id)) return;
             const held = await c.query(
                 `UPDATE reward_test_pools SET available=available-$2
                 WHERE id=$1 AND NOT paused AND available>=$2`,
-                [o.pool, cost],
+                [o.pool, amount + o.feeMinor],
             );
             if (!held.rowCount) return;
             const reference = randomUUID();
-            await c.query(`INSERT INTO reward_test_outbox VALUES ($1,$2,$3,$4,'processing')`, [
-                id,
-                reference,
-                next.cashback,
-                o.feeMinor,
-            ]);
-            await refresh(c, row, this.clock());
-            return instruction(o, {
-                reference,
-                status: 'processing',
-                amount: next.cashback,
-                fee: o.feeMinor,
-            });
+            for (const part of parts) {
+                await c.query(`INSERT INTO reward_test_outbox VALUES ($1,$2,$3,$4,'processing')`, [
+                    part.row.id,
+                    reference,
+                    part.amount,
+                    part.row.id === id ? o.feeMinor : 0,
+                ]);
+                await refresh(c, part.row, this.clock());
+            }
+            return instruction(o, { reference, status: 'processing', amount, fee: o.feeMinor });
         });
     }
 
     async reconcile(id: string, rail: Rail) {
-        const expected = await this.tx(async (c) => {
-            const row = await locked(c, id);
-            if (row.terms.pool !== rail.pool || rail.mode !== 'synthetic') throw Error('Wrong payout rail');
-            const sent = await outbox(c, id);
-            if (sent && ['processing', 'success'].includes(sent.status)) return instruction(row.terms, sent);
-            return undefined;
+        if (!this.allowed(rail)) throw Error('Wrong payout rail');
+        // Membership is immutable once reservation commits. Look up the combined amount once.
+        const parts = (
+            await this.db.query<Row & Sent>(
+                `SELECT o.*,p.reference,p.status,p.amount::float8,p.fee::float8
+             FROM reward_test_orders o JOIN reward_test_outbox p ON p.reward_id=o.id
+             WHERE p.reference=(SELECT reference FROM reward_test_outbox WHERE reward_id=$1)`,
+                [id],
+            )
+        ).rows;
+        const first = parts[0];
+        if (!first) {
+            const owner = await this.db.query('SELECT pool FROM reward_test_orders WHERE id=$1', [id]);
+            if (owner.rows[0]?.pool !== rail.pool) throw Error('Wrong payout rail');
+            return;
+        }
+        if (
+            parts.some(
+                (p) =>
+                    p.terms.pool !== rail.pool ||
+                    p.terms.recipient !== first.terms.recipient ||
+                    p.terms.rewardAccount !== first.terms.rewardAccount,
+            )
+        )
+            throw Error('Wrong payout rail');
+        if (!['processing', 'success'].includes(first.status)) return;
+        const expected = instruction(first.terms, {
+            reference: first.reference,
+            status: first.status,
+            amount: parts.reduce((n, p) => n + p.amount, 0),
+            fee: parts.reduce((n, p) => n + p.fee, 0),
         });
-        if (!expected) return;
         const receipt = await rail.lookup(expected);
         if (!receipt) return;
         const { status, ...identity } = receipt;
+        parts.sort(
+            (a, b) => a.terms.attemptRef.localeCompare(b.terms.attemptRef) || a.id.localeCompare(b.id),
+        );
         return this.tx(async (c) => {
-            const row = await locked(c, id);
+            const rows: Row[] = [];
+            for (const part of parts) rows.push(await locked(c, part.id));
             const sent = await outbox(c, id);
             if (!sent || sent.reference !== expected.reference) throw Error('Unknown payout');
             if (
@@ -311,24 +412,32 @@ export class RewardLedger {
                 !isDeepStrictEqual(identity, expected) ||
                 !['processing', 'success', 'failed', 'reversed'].includes(status)
             ) {
-                row.blocked = true;
+                for (const row of rows) row.blocked = true;
             } else if (
                 (sent.status === 'processing' && status !== 'processing') ||
                 (sent.status === 'success' && status === 'reversed')
             ) {
-                await c.query('UPDATE reward_test_outbox SET status=$2 WHERE reward_id=$1', [id, status]);
+                await c.query('UPDATE reward_test_outbox SET status=$2 WHERE reference=$1', [
+                    expected.reference,
+                    status,
+                ]);
                 if (status === 'failed' || status === 'reversed')
                     await c.query('UPDATE reward_test_pools SET available=available+$2 WHERE id=$1', [
-                        row.terms.pool,
-                        sent.amount + sent.fee,
+                        expected.pool,
+                        expected.amount + expected.fee,
                     ]);
             }
-            return refresh(c, row, this.clock());
+            let result: Projection | undefined;
+            for (const row of rows) {
+                const next = await refresh(c, row, this.clock());
+                if (row.id === id) result = next;
+            }
+            return result;
         });
     }
 
     async tick(rail: Rail, signal?: AbortSignal) {
-        if (rail.mode !== 'synthetic') throw Error('Synthetic payouts only');
+        if (!this.allowed(rail)) throw Error('Unbound payout rail');
         const due = await this.db.query<{ id: string }>(
             `SELECT o.id FROM reward_test_orders o
             LEFT JOIN reward_test_outbox p ON p.reward_id=o.id

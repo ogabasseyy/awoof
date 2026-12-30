@@ -17,6 +17,7 @@ export const commitment = z
         paymentRef: id,
         pool: z.string().uuid(),
         recipient: id,
+        rewardAccount: id.optional(),
         currency,
         chargeUntil: time,
         grossMinor: positive,
