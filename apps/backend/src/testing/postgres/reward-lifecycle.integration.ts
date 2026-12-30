@@ -461,3 +461,106 @@ test('sandbox dispatch is explicitly bound and recovery survives a restart', asy
     assert.deepEqual(await restarted.recover(sandbox), [{ id, amount: 20000, state: 'review' }]);
     assert.equal(sent.length, 1);
 });
+
+async function smallReward(
+    s: Awaited<ReturnType<typeof setup>>,
+    amount: number,
+    account = 'student-a',
+    recipient = s.order.recipient,
+) {
+    const ref = randomUUID();
+    const scope = { purchaseRef: ref, attemptRef: ref };
+    const funding = amount + Math.floor(amount / 5);
+    const id = await s.ledger.commit({
+        ...s.order,
+        ...scope,
+        recipient,
+        rewardAccount: account,
+        paymentRef: ref,
+        holdRef: ref,
+        grossMinor: amount * 20,
+        eligibleMinor: amount * 20,
+        surchargeMinor: 0,
+        fundingRequiredMinor: funding,
+    });
+    await s.ledger.accept({
+        ...s.pay,
+        ...scope,
+        paymentRef: ref,
+        eventId: randomUUID(),
+        chargedMinor: amount * 20,
+    });
+    await s.ledger.accept({
+        ...s.fund,
+        ...scope,
+        holdRef: ref,
+        batchRef: ref,
+        eventId: randomUUID(),
+        amountMinor: funding,
+    });
+    return {
+        id,
+        refund: {
+            ...s.refund('processed'),
+            ...scope,
+            paymentRef: ref,
+            amountMinor: amount * 20,
+            eligibleAdjustmentMinor: amount * 20,
+        },
+    };
+}
+
+test('accumulate through restart, reserve one fee at 5000 kobo, isolate accounts and recover attributed refunds', async (t) => {
+    const s = await setup(t, 6000);
+    const first = await smallReward(s, 4999);
+    await smallReward(s, 1, 'other');
+    await smallReward(s, 1, 'student-a', randomUUID());
+    s.advance();
+    await s.ledger.tick(s.rail);
+    assert.equal(s.sent.length, 0);
+    const last = await smallReward(s, 1);
+    await Promise.all([s.engine().tick(s.rail), s.engine().tick(s.rail)]);
+    assert.equal(s.sent.length, 1);
+    assert.equal(s.sent[0]?.amount, 5000);
+    assert.equal(s.sent[0]?.fee, 1000);
+    for (const key of [first.id, last.id]) assert.equal((await s.ledger.inspect(key)).state, 'paid');
+    await s.ledger.accept(first.refund);
+    assert.equal((await s.ledger.inspect(first.id)).recovery, 4999);
+    assert.equal((await s.ledger.inspect(last.id)).state, 'paid');
+    const transfer = s.sent[0]!;
+    s.receipts.set(transfer.reference, { ...transfer, status: 'reversed' });
+    await Promise.all([s.engine().recover(s.rail), s.engine().recover(s.rail)]);
+    assert.equal(
+        (await s.db.query('SELECT available::int AS n FROM reward_test_pools WHERE id=$1', [s.pool])).rows[0]
+            .n,
+        6000,
+    );
+    await s.ledger.tick(s.rail);
+    assert.equal(s.sent.length, 1);
+});
+
+test('a pre-release refund drops out and an uncertain pooled transfer is never resent', async (t) => {
+    const s = await setup(t);
+    const old = await smallReward(s, 4000);
+    await s.ledger.accept(old.refund);
+    const first = await smallReward(s, 4000);
+    s.advance();
+    await s.ledger.tick(s.rail);
+    assert.equal(s.sent.length, 0);
+    const second = await smallReward(s, 4000);
+    s.rail.send = async (i) => {
+        s.sent.push(i);
+        throw Error('timeout');
+    };
+    await s.ledger.tick(s.rail);
+    await s.engine().tick(s.rail);
+    assert.equal(s.sent.length, 1);
+    const sent = s.sent[0]!;
+    assert.equal(sent.amount, 8000);
+    const missing = await s.engine().recover(s.rail);
+    assert.deepEqual(missing.map((r) => r.id).sort(), [first.id, second.id].sort());
+    assert.ok(missing.every((r) => r.state === 'unconfirmed'));
+    s.receipts.set(sent.reference, { ...sent, status: 'success' });
+    await s.engine().recover(s.rail);
+    for (const key of [first.id, second.id]) assert.equal((await s.ledger.inspect(key)).state, 'paid');
+});

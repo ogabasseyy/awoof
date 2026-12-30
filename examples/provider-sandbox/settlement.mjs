@@ -89,6 +89,24 @@ export function paystackTest({ key }) {
     return result
   }
   return {
+    async verifyCheckout({ amount, reference, merchantCheckoutId }) {
+      requireMatch(/^awoof-qa-[a-f0-9]{32}$/.test(reference) && /^[a-f0-9]{32}$/.test(merchantCheckoutId))
+      const { data: p } = await api('/transaction/verify/' + reference)
+      requireMatch(
+        p.status === 'success' &&
+          p.domain === 'test' &&
+          p.currency === 'NGN' &&
+          p.reference === reference &&
+          p.metadata?.merchantCheckoutId === merchantCheckoutId &&
+          Number.isSafeInteger(amount) &&
+          amount > 0 &&
+          Number.isSafeInteger(p.fees) &&
+          p.fees >= 0 &&
+          p.requested_amount === amount &&
+          p.amount === amount + p.fees,
+      )
+      return p.fees
+    },
     async statements(code, expected) {
       requireMatch(/^ACCT_[a-zA-Z0-9]+$/.test(code))
       const { data: sub } = await api('/subaccount/' + code)
@@ -107,7 +125,8 @@ export function paystackTest({ key }) {
       requireMatch(matches.length <= 1)
       return matches
     },
-    async rail(pool, recipient, claimOnce) {
+    async rail(pool, recipient, claimOnce, expectedAmount = 50000) {
+      requireMatch(expectedAmount === 50000 || expectedAmount === 5000)
       requireMatch(/^RCP_[a-zA-Z0-9]+$/.test(recipient))
       const { data: r } = await api('/transferrecipient/' + recipient)
       requireMatch(
@@ -121,7 +140,7 @@ export function paystackTest({ key }) {
       function check(i) {
         requireMatch(
           i.pool === pool &&
-            i.amount === 50000 &&
+            i.amount === expectedAmount &&
             i.fee === 0 &&
             i.currency === 'NGN' &&
             i.recipient === recipient &&

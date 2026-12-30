@@ -14,85 +14,126 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
   assert.ok(isAbsolute(dir))
   const provider = paystackTest({ key: process.env.AWOOF_TEST_KEY })
   const pool = randomUUID()
-  const rail = await provider.rail(pool, recipient, (reference) => {
-    writeFileSync(join(dir, 'sandbox-transfer.json'), JSON.stringify({ reference }), {
-      flag: 'wx',
-      mode: 0o600,
-    })
-  })
+  const threshold = process.env.AWOOF_TEST_THRESHOLD !== undefined
+  const orders = threshold
+    ? JSON.parse(process.env.AWOOF_TEST_THRESHOLD)
+    : [{ amount: 1000000, reference: randomUUID(), merchantCheckoutId: randomUUID() }]
+  if (threshold) {
+    assert.deepEqual(
+      orders.map((o) => o.amount),
+      [80000, 20000],
+    )
+    assert.notEqual(orders[0].reference, orders[1].reference)
+    assert.notEqual(orders[0].merchantCheckoutId, orders[1].merchantCheckoutId)
+  }
+  const rewardAccount = randomUUID()
+  const amount = threshold ? 5000 : 50000
+  const rail = await provider.rail(
+    pool,
+    recipient,
+    (reference) => {
+      writeFileSync(join(dir, 'sandbox-transfer.json'), JSON.stringify({ reference, amount }), {
+        flag: 'wx',
+        mode: 0o600,
+      })
+    },
+    amount,
+  )
   await installRewardFixtures()
   const db = createTestPool()
   t.after(() => db.end())
-  await db.query('INSERT INTO reward_test_pools (id,available) VALUES ($1,50000)', [pool])
-  const ledger = new RewardLedger(db, Date.now, rail)
-  const scope = { connectionId: pool, purchaseRef: randomUUID(), attemptRef: randomUUID() }
-  const binding = { ...scope, holdRef: randomUUID(), paymentRef: randomUUID() }
-  const now = Date.now()
-  const id = await ledger.commit({
-    ...binding,
-    merchant: pool,
-    pool,
-    recipient,
-    currency: 'NGN',
-    chargeUntil: now + 60000,
-    grossMinor: 1000000,
-    eligibleMinor: 1000000,
-    surchargeMinor: 0,
-    feeMinor: 0,
-    fundingRequiredMinor: 60000,
-    policy: {
-      rewardBps: 500,
-      commissionOnRewardBps: 2000,
-      capMinor: 50000,
-      waitingSeconds: 0,
-      release: 'elapsed',
-      funding: 'reserve',
-    },
-  })
-  await ledger.accept({
-    ...scope,
-    type: 'charge',
-    eventId: 'test',
-    currency: 'NGN',
-    sourceVersion: 1,
-    occurredAt: now,
-    paymentRef: binding.paymentRef,
-    chargedMinor: 1000000,
-  })
-  const statements = await provider.statements(code, { ...binding, id: 0, amountMinor: 60000 })
-  assert.equal(statements.length, 0)
-  await ledger.tick(rail)
-  assert.equal((await ledger.inspect(id)).state, 'pending')
-  await ingest(
-    ledger,
-    {
-      connectionId: pool,
-      batchRef: 'synthetic',
+  await db.query('INSERT INTO reward_test_pools (id,available) VALUES ($1,$2)', [pool, amount])
+  const ids = []
+  for (const order of orders) {
+    const surcharge = threshold ? await provider.verifyCheckout(order) : 0
+    const funding = (order.amount * 6) / 100
+    const ledger = new RewardLedger(db, Date.now, rail)
+    const scope = { connectionId: pool, purchaseRef: order.merchantCheckoutId, attemptRef: randomUUID() }
+    const binding = { ...scope, holdRef: randomUUID(), paymentRef: order.reference }
+    const now = Date.now()
+    const id = await ledger.commit({
+      ...binding,
+      rewardAccount,
+      merchant: pool,
+      pool,
+      recipient,
       currency: 'NGN',
-      status: 'settled',
-      totalMinor: 60000,
-      lines: [{ paymentRef: binding.paymentRef, lineRef: 'fixture', amountMinor: 60000 }],
-    },
-    [{ ...binding, funding: 'reserve' }],
-    now,
-  )
-  await ledger.tick(rail)
-  const restarted = new RewardLedger(db, Date.now, rail)
-  await restarted.recover(rail)
-  assert.equal((await restarted.inspect(id)).state, 'paid')
-  await restarted.accept({
-    ...scope,
-    type: 'adjustment',
-    eventId: 'late',
-    currency: 'NGN',
-    sourceVersion: 1,
-    occurredAt: Date.now(),
-    paymentRef: binding.paymentRef,
-    adjustmentRef: 'synthetic-return',
-    kind: 'refund',
-    amountMinor: 1000000,
-    eligibleAdjustmentMinor: 1000000,
-    status: 'processed',
-  })
-  assert.deepEqual(await restarted.recover(rail), [{ id, amount: 50000, state: 'review' }])
+      chargeUntil: now + 60000,
+      grossMinor: order.amount,
+      eligibleMinor: order.amount,
+      surchargeMinor: surcharge,
+      feeMinor: 0,
+      fundingRequiredMinor: funding,
+      policy: {
+        rewardBps: 500,
+        commissionOnRewardBps: 2000,
+        capMinor: 50000,
+        waitingSeconds: 0,
+        release: 'elapsed',
+        funding: 'reserve',
+      },
+    })
+    await ledger.accept({
+      ...scope,
+      type: 'charge',
+      eventId: randomUUID(),
+      currency: 'NGN',
+      sourceVersion: 1,
+      occurredAt: now,
+      paymentRef: binding.paymentRef,
+      chargedMinor: order.amount + surcharge,
+    })
+    const statements = await provider.statements(code, { ...binding, id: 0, amountMinor: funding })
+    assert.equal(statements.length, 0)
+    await ledger.tick(rail)
+    assert.equal((await ledger.inspect(id)).state, 'pending')
+    await ingest(
+      ledger,
+      {
+        connectionId: pool,
+        batchRef: randomUUID(),
+        currency: 'NGN',
+        status: 'settled',
+        totalMinor: funding,
+        lines: [{ paymentRef: binding.paymentRef, lineRef: randomUUID(), amountMinor: funding }],
+      },
+      [{ ...binding, funding: 'reserve' }],
+      now,
+    )
+    await ledger.tick(rail)
+    ids.push(id)
+    if (threshold && ids.length === 1) {
+      const first = await ledger.inspect(id)
+      assert.equal(first.state, 'available')
+      assert.equal(first.cashback, 4000)
+      assert.equal((await db.query('SELECT * FROM reward_test_outbox')).rowCount, 0)
+      console.log('Held 4000 kobo without dispatch')
+      continue
+    }
+    const restarted = new RewardLedger(db, Date.now, rail)
+    await restarted.recover(rail)
+    await restarted.tick(rail)
+    for (const member of ids) assert.equal((await restarted.inspect(member)).state, 'paid')
+    const result = await db.query(
+      'SELECT COUNT(DISTINCT reference)::int AS transfers,SUM(amount)::int AS total FROM reward_test_outbox',
+    )
+    assert.deepEqual(result.rows, [{ transfers: 1, total: amount }])
+    console.log('Paid', amount, 'kobo in one transfer for', ids.length, 'orders after simulated settlement')
+    if (threshold) return
+    await restarted.accept({
+      ...scope,
+      type: 'adjustment',
+      eventId: 'late',
+      currency: 'NGN',
+      sourceVersion: 1,
+      occurredAt: Date.now(),
+      paymentRef: binding.paymentRef,
+      adjustmentRef: 'synthetic-return',
+      kind: 'refund',
+      amountMinor: order.amount,
+      eligibleAdjustmentMinor: order.amount,
+      status: 'processed',
+    })
+    assert.deepEqual(await restarted.recover(rail), [{ id, amount: 50000, state: 'review' }])
+  }
 })
