@@ -7,7 +7,9 @@ import { join, isAbsolute } from 'node:path'
 import { createTestPool } from '../../apps/backend/src/testing/postgres/test-database.ts'
 import { installRewardFixtures } from '../../apps/backend/src/testing/postgres/reward-schema.ts'
 import { RewardLedger } from '../../apps/backend/src/services/rewards/ledger.ts'
-import { ingest, paystackTest } from './settlement.mjs'
+import { RewardWorker } from '../../apps/backend/src/services/rewards/worker.ts'
+import { saveSnapshot, readSnapshots } from '../../apps/backend/src/services/rewards/inbox.ts'
+import { allocationBatch, paystackTest } from './settlement.mjs'
 
 test('Paystack Test transfer after synthetic funding and lookup-only recovery', async (t) => {
   const { AWOOF_TEST_DIR: dir, AWOOF_TEST_RECIPIENT: recipient, AWOOF_TEST_SUBACCOUNT: code } = process.env
@@ -54,6 +56,7 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
   t.after(() => db.end())
   await db.query('INSERT INTO reward_test_pools (id,available) VALUES ($1,$2)', [pool, amount])
   const ids = []
+  const feeds = new Map()
   for (const [index, order] of orders.entries()) {
     const expectedMerchant = cross ? merchants[index] : undefined
     const surcharge = threshold ? await provider.verifyCheckout(order, expectedMerchant) : 0
@@ -89,7 +92,7 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
         funding: 'reserve',
       },
     })
-    await ledger.accept({
+    const charge = {
       ...scope,
       type: 'charge',
       eventId: randomUUID(),
@@ -98,13 +101,25 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
       occurredAt: now,
       paymentRef: binding.paymentRef,
       chargedMinor: order.amount + surcharge,
-    })
+    }
+    const merchant = expectedMerchant ?? pool
+    if (!feeds.has(scope.connectionId)) {
+      await db.query('INSERT INTO reward_test_connections (pool,merchant,connection,enabled) VALUES ($1,$2,$3,true)',
+        [pool, merchant, scope.connectionId])
+      feeds.set(scope.connectionId, { connectionId: scope.connectionId, merchant, events: [], statements: [] })
+    }
+    const feed = feeds.get(scope.connectionId)
+    feed.events.push(charge)
+    const worker = new RewardWorker(db, ledger, rail)
+    const sweep = async () => {
+      await saveSnapshot(db, pool, feed, Date.now())
+      await worker.sweep(() => readSnapshots(db, pool))
+    }
     const statements = await provider.statements(code, { ...binding, id: 0, amountMinor: funding })
     assert.equal(statements.length, 0)
-    await ledger.tick(rail)
+    await sweep()
     assert.equal((await ledger.inspect(id)).state, 'pending')
-    await ingest(
-      ledger,
+    feed.statements.push(allocationBatch(
       {
         connectionId: scope.connectionId,
         batchRef: randomUUID(),
@@ -115,8 +130,8 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
       },
       [{ ...binding, funding: 'reserve' }],
       now,
-    )
-    await ledger.tick(rail)
+    ))
+    await sweep()
     ids.push(id)
     if (threshold && ids.length === 1) {
       const first = await ledger.inspect(id)
@@ -128,7 +143,7 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
     }
     const restarted = new RewardLedger(db, Date.now, rail)
     await restarted.recover(rail)
-    await restarted.tick(rail)
+    await new RewardWorker(db, restarted, rail).sweep(() => readSnapshots(db, pool))
     for (const member of ids) assert.equal((await restarted.inspect(member)).state, 'paid')
     const result = await db.query(
       'SELECT COUNT(DISTINCT reference)::int AS transfers,SUM(amount)::int AS total FROM reward_test_outbox',

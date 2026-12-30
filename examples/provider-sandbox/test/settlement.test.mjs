@@ -133,3 +133,14 @@ test('threshold checkout binds the test charge to its order and excludes fees', 
     await assert.rejects(provider.verifyCheckout(order))
   }
 })
+
+test('normalised statement produces worker input without dispatching', async () => {
+  const { allocationBatch } = await import('../settlement.mjs')
+  const scope = { connectionId: 'shop', purchaseRef: 'cart', attemptRef: 'attempt', holdRef: 'hold', paymentRef: 'pay', funding: 'reserve' }
+  const statement = { status: 'settled', currency: 'NGN', connectionId: 'shop', batchRef: 'bank', totalMinor: 4800,
+    lines: [{ paymentRef: 'pay', lineRef: 'line', amountMinor: 4800 }] }
+  const result = allocationBatch(statement, [scope], 123)
+  assert.equal(result.lines[0].purchaseRef, 'cart')
+  assert.equal(result.totalMinor, 4800)
+  assert.throws(() => allocationBatch({ ...statement, status: 'pending' }, [scope], 123))
+})

@@ -621,3 +621,145 @@ test('a concurrent terminal reversal takes precedence over an unavailable lookup
     });
     assert.deepEqual(cases, [{ id, amount: 0, state: 'review' }]);
 });
+
+test('worker binds imported statements, respects merchant and pool stops, and resumes without duplicate sends', async (t) => {
+    const { RewardWorker } = await import('../../services/rewards/worker.js');
+    const { db, rail, order, pay, fund, advance, sent, refund, ledger } = await setup(t);
+    const id = await ledger.commit(order);
+    const worker = new RewardWorker(db, ledger, rail);
+    const source = { merchant: order.merchant, connectionId: order.connectionId };
+    const feed = { ...source, events: [pay], statements: [{ totalMinor: 60000, lines: [fund] }] };
+    advance();
+    await assert.rejects(worker.sweep([feed]), /disabled/);
+    await db.query('INSERT INTO reward_test_connections(pool,merchant,connection,enabled) VALUES ($1,$2,$3,true)',
+        [rail.pool, source.merchant, source.connectionId]);
+    await assert.rejects(worker.sweep([]), /Incomplete/);
+    await assert.rejects(worker.sweep([{ ...feed, merchant: 'other' }]));
+    await assert.rejects(worker.sweep([{ ...feed, statements: [{ totalMinor: 1, lines: [fund] }] }]));
+    await db.query('UPDATE reward_test_pools SET paused=true WHERE id=$1', [rail.pool]);
+    await worker.sweep([feed]);
+    await db.query('UPDATE reward_test_pools SET paused=false WHERE id=$1', [rail.pool]);
+    await db.query('UPDATE reward_test_connections SET enabled=false WHERE pool=$1', [rail.pool]);
+    await ledger.tick(rail);
+    assert.equal(sent.length, 0);
+    await db.query('UPDATE reward_test_connections SET enabled=true WHERE pool=$1', [rail.pool]);
+    await worker.sweep([feed]);
+    await new RewardWorker(db, ledger, rail).sweep([feed]);
+    assert.equal(sent.length, 1);
+    const report = await worker.sweep([{ ...feed, events: [refund('processed')] }]);
+    assert.ok(report.review.some((row: { id: string }) => row.id === id));
+    assert.equal(sent.length, 1);
+});
+
+test('two merchant imports hold 4000, release 5000 once, reconcile a late reversal', async (t) => {
+    const { RewardWorker } = await import('../../services/rewards/worker.js');
+    const s = await setup(t, 6000);
+    const worker = new RewardWorker(s.db, s.ledger, s.rail);
+    const imported = process.env.AWOOF_QA_CHARGES ? JSON.parse(process.env.AWOOF_QA_CHARGES) : undefined;
+    const feeds: import('../../services/rewards/worker.js').Feed[] = [];
+    const ids: string[] = [];
+    for (const [index, merchant] of ['qa-electronics', 'qa-travel'].entries()) {
+        const grossMinor = index ? 20000 : 80000;
+        const surchargeMinor = index ? 305 : 1219;
+        const event = imported?.[index] ?? { ...s.pay, connectionId: merchant, chargedMinor: grossMinor + surchargeMinor };
+        assert.equal(event.connectionId, merchant);
+        assert.equal(event.chargedMinor, grossMinor + surchargeMinor);
+        const { connectionId, attemptRef, purchaseRef, paymentRef } = event;
+        const fundingRequiredMinor = grossMinor * 6 / 100;
+        const terms = { ...s.order, merchant, connectionId, attemptRef, purchaseRef, paymentRef,
+            grossMinor, eligibleMinor: grossMinor, surchargeMinor, fundingRequiredMinor,
+            payoutNetwork: 'shared', rewardAccount: 'student', chargeUntil: event.occurredAt + 60000 };
+        await s.db.query('INSERT INTO reward_test_connections(pool,merchant,connection,enabled) VALUES ($1,$2,$3,true)',
+            [s.pool, merchant, connectionId]);
+        ids.push(await s.ledger.commit(terms));
+        const line = { ...s.fund, connectionId, attemptRef, purchaseRef, amountMinor: fundingRequiredMinor };
+        feeds.push({ merchant, connectionId, events: [event], statements: [{ totalMinor: fundingRequiredMinor, lines: [line] }] });
+        s.advance();
+        await worker.sweep(feeds);
+        assert.equal(s.sent.length, index);
+    }
+    assert.equal(s.sent[0]?.amount, 5000);
+    await new RewardWorker(s.db, s.engine(), s.rail).sweep(feeds);
+    assert.equal(s.sent.length, 1);
+    const transfer = s.sent[0]!;
+    s.receipts.set(transfer.reference, { ...transfer, status: 'reversed' });
+    await worker.sweep(feeds);
+    for (const id of ids) assert.notEqual((await s.ledger.inspect(id)).state, 'paid');
+    assert.equal(s.sent.length, 1);
+});
+
+test('durable feed survives restart, stops on a stale snapshot and emits a heartbeat', async (t) => {
+    const { RewardWorker } = await import('../../services/rewards/worker.js');
+    const { saveSnapshot, readSnapshots } = await import('../../services/rewards/inbox.js');
+    const s = await setup(t);
+    await s.ledger.commit(s.order);
+    s.advance();
+    await s.db.query('INSERT INTO reward_test_connections(pool,merchant,connection,enabled) VALUES ($1,$2,$3,true)',
+        [s.pool, s.order.merchant, s.order.connectionId]);
+    const feed = { merchant: s.order.merchant, connectionId: s.order.connectionId, events: [s.pay],
+        statements: [{ totalMinor: 60000, lines: [s.fund] }] };
+    const now = Date.now();
+    await saveSnapshot(s.db, s.pool, feed, now - 1000);
+    await assert.rejects(saveSnapshot(s.db, s.pool, { ...feed, events: [] }, now - 1000));
+    await assert.rejects(saveSnapshot(s.db, s.pool, { ...feed, events: [] }, now));
+    await assert.rejects(readSnapshots(s.db, s.pool, now + 121000));
+    const controller = new AbortController();
+    const restarted = new RewardWorker(s.db, s.engine(), s.rail);
+    let observed;
+    await restarted.run(controller.signal, () => readSnapshots(s.db, s.pool), async (report) => {
+        observed = report;
+        controller.abort();
+    });
+    assert.deepEqual(observed, { failed: false, review: 0, unresolved: 0 });
+    assert.equal(s.sent.length, 1);
+});
+
+test('a newer refund snapshot fences the old sweep before reservation', async (t) => {
+    const { RewardWorker } = await import('../../services/rewards/worker.js');
+    const { saveSnapshot, readSnapshots } = await import('../../services/rewards/inbox.js');
+    const s = await setup(t);
+    await s.ledger.commit(s.order);
+    s.advance();
+    await s.db.query('INSERT INTO reward_test_connections(pool,merchant,connection,enabled) VALUES ($1,$2,$3,true)',
+        [s.pool, s.order.merchant, s.order.connectionId]);
+    const feed = { merchant: s.order.merchant, connectionId: s.order.connectionId, events: [s.pay],
+        statements: [{ totalMinor: 60000, lines: [s.fund] }] };
+    await saveSnapshot(s.db, s.pool, feed, Date.now() - 1000);
+    const previous = await readSnapshots(s.db, s.pool);
+    await saveSnapshot(s.db, s.pool, { ...feed, events: [...feed.events, s.refund('pending')] }, Date.now());
+    const worker = new RewardWorker(s.db, s.ledger, s.rail);
+    await worker.sweep(previous);
+    await worker.sweep(await readSnapshots(s.db, s.pool));
+    assert.equal(s.sent.length, 0);
+});
+
+test('feed outage still reconciles reversals without another dispatch', async (t) => {
+    const { RewardWorker } = await import('../../services/rewards/worker.js');
+    const s = await setup(t);
+    const id = await s.ledger.commit(s.order);
+    await s.ledger.accept(s.pay);
+    await s.ledger.accept(s.fund);
+    s.advance();
+    await s.ledger.tick(s.rail);
+    const transfer = s.sent[0]!;
+    s.receipts.set(transfer.reference, { ...transfer, status: 'reversed' });
+    const worker = new RewardWorker(s.db, s.ledger, s.rail);
+    await assert.rejects(worker.sweep(async () => { throw Error('missing feed'); }), /missing feed/);
+    assert.notEqual((await s.ledger.inspect(id)).state, 'paid');
+    assert.equal(s.sent.length, 1);
+});
+
+test('feed outage preserves recovery counts and heartbeat rejection does not crash the worker', async (t) => {
+    const { RewardWorker } = await import('../../services/rewards/worker.js');
+    const s = await setup(t);
+    const worker = new RewardWorker(s.db, s.ledger, s.rail);
+    t.mock.method(s.ledger, 'recover', async () => ['review']);
+    const controller = new AbortController();
+    let summary;
+    await worker.run(controller.signal, async () => { throw Error('feed unavailable'); }, async report => {
+        summary = report;
+        controller.abort();
+        throw Error('heartbeat unavailable');
+    });
+    assert.deepEqual(summary, { failed: true, review: 1, unresolved: 0 });
+});

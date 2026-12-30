@@ -295,7 +295,7 @@ export class RewardLedger {
     }
 
     // Reservation is the dispatch boundary. Only the transaction that created the row can send.
-    private async reserve(id: string, rail: Rail) {
+    private async reserve(id: string, rail: Rail, managed?: ReadonlyMap<string, number | undefined>) {
         return this.tx(async (c) => {
             const anchor = (await c.query<Row>('SELECT * FROM reward_test_orders WHERE id=$1', [id])).rows[0];
             if (!anchor || anchor.terms.pool !== rail.pool || !this.allowed(rail))
@@ -340,7 +340,28 @@ export class RewardLedger {
                     return 'lookup' as const;
                 }
                 if (next.state !== 'available') continue;
+                if (managed && !managed.has(row.terms.connectionId)) continue;
+                const gate = await c.query<{ enabled: boolean }>(
+                    'SELECT enabled FROM reward_test_connections WHERE pool=$1 AND merchant=$2 AND connection=$3 FOR SHARE',
+                    [row.terms.pool, row.terms.merchant, row.terms.connectionId],
+                );
+                if (!(gate.rows[0]?.enabled ?? !managed)) continue;
                 if (amount + next.cashback > 1_000_000_000_000) continue;
+                // Keep the snapshot locked through reservation. A newer refund must be
+                // applied on the next sweep before this allocation can be released.
+                if (gate.rowCount) {
+                    const latest = await c.query(
+                        `SELECT observed, observed BETWEEN
+                            EXTRACT(EPOCH FROM clock_timestamp()) * 1000 - 120000 AND
+                            EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS fresh
+                         FROM reward_test_snapshots WHERE connection=$1 FOR SHARE`,
+                        [row.terms.connectionId],
+                    );
+                    const observed = managed?.get(row.terms.connectionId);
+                    if (latest.rowCount || observed !== undefined) {
+                        if (!latest.rows[0]?.fresh || Number(latest.rows[0].observed) !== observed) continue;
+                    }
+                }
                 parts.push({ row, amount: next.cashback });
                 amount += next.cashback;
             }
@@ -443,7 +464,7 @@ export class RewardLedger {
         });
     }
 
-    async tick(rail: Rail, signal?: AbortSignal) {
+    async tick(rail: Rail, signal?: AbortSignal, managed?: ReadonlyMap<string, number | undefined>) {
         if (!this.allowed(rail)) throw Error('Unbound payout rail');
         const due = await this.db.query<{ id: string }>(
             `SELECT o.id FROM reward_test_orders o
@@ -457,7 +478,7 @@ export class RewardLedger {
         for (const { id } of due.rows) {
             if (signal?.aborted) break;
             try {
-                const item = await this.reserve(id, rail);
+                const item = await this.reserve(id, rail, managed);
                 if (!item) continue;
                 if (item !== 'lookup') await rail.send(item);
                 const result = await this.reconcile(id, rail);
