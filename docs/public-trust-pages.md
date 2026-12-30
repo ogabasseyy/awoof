@@ -281,3 +281,9 @@ Partner implementation team owns the [shared network exercise](../examples/provi
 ### Merchant-owned verification pilot
 
 The /developers verification-only walkthrough and partner SDK verifyEnrollment cover an approved student handoff with no product or payment authorization. Evidence includes merchant-assertion.integration.ts, packages/partner-sdk/test/client.test.js and public-partner.spec.ts. Deployment, real institution coverage and merchant onboarding remain separate. Do not claim a named merchant is connected.
+
+### Hosted enrollment return · 2026-12-30 · Partner implementation team
+
+The /verify/student route is unavailable unless an operator registers a single merchant name and HTTPS origin per vendor in AWOOF_ENROLLMENT_MERCHANTS. The backend separately checks merchant, origin, disclosure and current evidence. The web route, merchant-assertion.integration.ts, enrollment-browser.mjs and partner SDK tests support the /developers walkthrough. No change to the widget gate, public coverage, privacy scope, payment or legal terms. A real rollout still requires merchant agreement, origin validation, institutional coverage and deployment review.
+
+For a synthetic test only, run the web development server on 127.0.0.1:3297 with NEXT_PUBLIC_API_URL=http://127.0.0.1:3108 and AWOOF_ENROLLMENT_MERCHANTS='[{"vendorId":"7bd20031-373f-43ce-b6ba-d7bd19384d66","name":"Campus Kitchen","origin":"https://delivery.example"}]'. Run node scripts/test-postgres.mjs --enrollment-browser from apps/backend with local Chrome available. Optionally set AWOOF_TEST_REGULAR_BUNDLE to the trusted Baci sandbox bundle for the regular checkout component. The synthetic merchant, payment, delivery, quota and discovery settings are fixtures. This test never contacts a school or payment provider.

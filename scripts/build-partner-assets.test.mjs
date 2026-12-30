@@ -114,3 +114,12 @@ test('the verification-only quickstart and starter agree on server configuration
     assert.match(text, /AWOOF_PRIVATE_KEY/);
   }
 });
+
+test('hosted enrollment documents the same callback and intent in both guides', () => {
+  for (const path of ['apps/web/src/app/developers/page.tsx', 'packages/partner-sdk/README.md']) {
+    const text = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+    for (const token of ['buildEnrollmentUrl', '/awoof/verification', 'student-discount', 'result=cancelled']) {
+      assert.ok(text.includes(token), token);
+    }
+  }
+});
