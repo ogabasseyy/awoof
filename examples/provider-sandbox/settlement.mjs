@@ -120,7 +120,10 @@ export function paystackTest({ key }) {
     async refunds(id, order) {
       requireMatch(Number.isSafeInteger(id) && id > 0)
       const list = await api('/refund?transaction=' + id + '&perPage=100')
-      requireMatch(Array.isArray(list.data) && list.meta?.total === list.data.length)
+      // A short first page is complete when Paystack omits metadata.
+      // A full page without a control total must be reconciled separately.
+      requireMatch(Array.isArray(list.data) && (list.meta === undefined
+        ? list.data.length < 100 : list.meta?.total === list.data.length))
       const seen = new Set()
       return list.data.map((r) => {
         // Mixed baskets and fees require explicit refund allocation for partial returns.

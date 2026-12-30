@@ -44,6 +44,12 @@ test('read all and only test refunds of the bound transaction', async (t) => {
   }
   page.data = []
   await assert.rejects(read())
+  page = { data: [] }
+  assert.deepEqual(await read(), [])
+  page = { data: [row] }
+  assert.deepEqual(await read(), [refund])
+  page = { data: Array.from({length:100}, (_,i)=>({...row,id:i+1})) }
+  await assert.rejects(read())
 })
 
 test('checkout feed refuses live and unrelated merchant bindings before retrieval', async (t) => {
