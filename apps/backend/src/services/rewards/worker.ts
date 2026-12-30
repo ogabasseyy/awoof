@@ -15,7 +15,8 @@ export interface Feed {
 export class RewardWorker {
     constructor(private db: Pool, private ledger: RewardLedger, private rail: Rail) {}
 
-    async sweep(input: Feed[] | (() => Promise<Feed[]>), signal?: AbortSignal) {
+    async sweep(input: Feed[] | (() => Promise<Feed[]>), signal?: AbortSignal,
+        recovered?: (count: number) => void) {
         const lock = await this.db.connect();
         const key = this.rail.pool;
         let held = false;
@@ -61,6 +62,7 @@ export class RewardWorker {
             } finally {
                 // Lookup only. A failed import must still settle outstanding instructions.
                 review = await this.ledger.recover(this.rail);
+                recovered?.(review.length);
             }
             const unresolved = await this.ledger.tick(this.rail, signal, new Map(feeds.map(f => [f.connectionId, f.observed])));
             return { review, unresolved };
@@ -77,14 +79,19 @@ export class RewardWorker {
         alert: (summary: { failed: boolean; review: number; unresolved: number }) => Promise<void>) {
         while (!signal.aborted) {
             let summary;
+            let review = 0;
             try {
-                const result = await this.sweep(() => load(signal), signal);
+                const result = await this.sweep(() => load(signal), signal, count => { review = count; });
                 summary = { failed: false, review: result.review.length, unresolved: result.unresolved.length };
             } catch {
-                summary = { failed: true, review: 0, unresolved: 0 };
+                summary = { failed: true, review, unresolved: 0 };
             }
             if (signal.aborted) return;
-            await alert(summary);
+            try {
+                await alert(summary);
+            } catch {
+                console.error('Reward worker heartbeat delivery failed');
+            }
             await delay(30000, undefined, { signal }).catch((error) => { if (!signal.aborted) throw error; });
         }
     }

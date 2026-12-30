@@ -699,7 +699,8 @@ test('durable feed survives restart, stops on a stale snapshot and emits a heart
     const feed = { merchant: s.order.merchant, connectionId: s.order.connectionId, events: [s.pay],
         statements: [{ totalMinor: 60000, lines: [s.fund] }] };
     const now = Date.now();
-    await saveSnapshot(s.db, s.pool, feed, now);
+    await saveSnapshot(s.db, s.pool, feed, now - 1000);
+    await assert.rejects(saveSnapshot(s.db, s.pool, { ...feed, events: [] }, now - 1000));
     await assert.rejects(saveSnapshot(s.db, s.pool, { ...feed, events: [] }, now));
     await assert.rejects(readSnapshots(s.db, s.pool, now + 121000));
     const controller = new AbortController();
@@ -744,4 +745,19 @@ test('feed outage still reconciles reversals without another dispatch', async (t
     await assert.rejects(worker.sweep(async () => { throw Error('missing feed'); }), /missing feed/);
     assert.notEqual((await s.ledger.inspect(id)).state, 'paid');
     assert.equal(s.sent.length, 1);
+});
+
+test('feed outage preserves recovery counts and heartbeat rejection does not crash the worker', async (t) => {
+    const { RewardWorker } = await import('../../services/rewards/worker.js');
+    const s = await setup(t);
+    const worker = new RewardWorker(s.db, s.ledger, s.rail);
+    t.mock.method(s.ledger, 'recover', async () => ['review']);
+    const controller = new AbortController();
+    let summary;
+    await worker.run(controller.signal, async () => { throw Error('feed unavailable'); }, async report => {
+        summary = report;
+        controller.abort();
+        throw Error('heartbeat unavailable');
+    });
+    assert.deepEqual(summary, { failed: true, review: 1, unresolved: 0 });
 });
