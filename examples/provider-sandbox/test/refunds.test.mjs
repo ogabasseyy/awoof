@@ -1,0 +1,64 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { paystackTest } from '../settlement.mjs'
+
+test('read all and only test refunds of the bound transaction', async (t) => {
+  const source = paystackTest({ key: 'sk_test_' + 'x'.repeat(24) })
+  const order = {
+    connectionId: 'c',
+    attemptRef: 'a',
+    purchaseRef: 'o',
+    paymentRef: 'r',
+    grossMinor: 80000,
+    eligibleMinor: 80000,
+    surchargeMinor: 1219,
+  }
+  const row = {
+    id: 77,
+    transaction: 123,
+    domain: 'test',
+    currency: 'NGN',
+    amount: 81219,
+    status: 'processed',
+    updatedAt: '2026-12-01T00:00:00Z',
+  }
+  let page = { data: [row], meta: { total: 1 } }
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, 'https://api.paystack.co/refund?transaction=123&perPage=100')
+    return Response.json({ status: true, ...page })
+  })
+  const read = () => source.refunds(123, order)
+  const [refund] = await read()
+  assert.equal(refund.amountMinor, 81219)
+  assert.equal(refund.eligibleAdjustmentMinor, 80000)
+  assert.deepEqual(await read(), [refund])
+  for (const bad of [
+    { transaction: 124 },
+    { status: 'unknown' },
+    { domain: 'live' },
+    { amount: 100 },
+    { currency: 'USD' },
+  ]) {
+    page.data = [{ ...row, ...bad }]
+    await assert.rejects(read())
+  }
+  page.data = []
+  await assert.rejects(read())
+})
+
+test('checkout feed refuses live and unrelated merchant bindings before retrieval', async (t) => {
+  const { checkoutSource } = await import('../settlement.mjs')
+  const source = checkoutSource({
+    key: 'sk_test_' + 'x'.repeat(24),
+    merchant: 'qa-travel',
+    connectionId: 'qa-travel',
+  })
+  const fetch = t.mock.method(globalThis, 'fetch', () => {
+    throw Error('unexpected request')
+  })
+  for (const mode of ['live', 'test'])
+    await assert.rejects(
+      source({ mode, gateway: 'paystack', merchant: 'qa-electronics', connectionId: 'qa-travel' }),
+    )
+  assert.equal(fetch.mock.callCount(), 0)
+})
