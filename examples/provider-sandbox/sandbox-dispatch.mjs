@@ -18,6 +18,15 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
   const orders = threshold
     ? JSON.parse(process.env.AWOOF_TEST_THRESHOLD)
     : [{ amount: 1000000, reference: randomUUID(), merchantCheckoutId: randomUUID() }]
+  const cross = process.env.AWOOF_TEST_CROSS_MERCHANT
+  if (cross !== undefined) {
+    assert.equal(cross, '1')
+    assert.ok(threshold)
+    assert.deepEqual(
+      orders.map((o) => o.merchant),
+      ['qa-electronics', 'qa-travel'],
+    )
+  }
   if (threshold) {
     assert.deepEqual(
       orders.map((o) => o.amount),
@@ -48,13 +57,18 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
     const surcharge = threshold ? await provider.verifyCheckout(order) : 0
     const funding = (order.amount * 6) / 100
     const ledger = new RewardLedger(db, Date.now, rail)
-    const scope = { connectionId: pool, purchaseRef: order.merchantCheckoutId, attemptRef: randomUUID() }
+    const scope = {
+      connectionId: cross ? randomUUID() : pool,
+      purchaseRef: order.merchantCheckoutId,
+      attemptRef: randomUUID(),
+    }
     const binding = { ...scope, holdRef: randomUUID(), paymentRef: order.reference }
     const now = Date.now()
     const id = await ledger.commit({
       ...binding,
       rewardAccount,
-      merchant: pool,
+      merchant: cross ? order.merchant : pool,
+      ...(cross && { payoutNetwork: 'qa-shared' }),
       pool,
       recipient,
       currency: 'NGN',
@@ -90,7 +104,7 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
     await ingest(
       ledger,
       {
-        connectionId: pool,
+        connectionId: scope.connectionId,
         batchRef: randomUUID(),
         currency: 'NGN',
         status: 'settled',
@@ -119,6 +133,15 @@ test('Paystack Test transfer after synthetic funding and lookup-only recovery', 
     )
     assert.deepEqual(result.rows, [{ transfers: 1, total: amount }])
     console.log('Paid', amount, 'kobo in one transfer for', ids.length, 'orders after simulated settlement')
+    if (cross) {
+      const allocations = await db.query(`SELECT terms->>'merchant' AS merchant, amount::int AS amount
+        FROM reward_test_orders JOIN reward_test_outbox ON reward_id=id ORDER BY merchant`)
+      assert.deepEqual(allocations.rows, [
+        { merchant: 'qa-electronics', amount: 4000 },
+        { merchant: 'qa-travel', amount: 1000 },
+      ])
+      console.log('Verified two merchant allocations on one transfer')
+    }
     if (threshold) return
     await restarted.accept({
       ...scope,

@@ -18,6 +18,8 @@ export const commitment = z
         pool: z.string().uuid(),
         recipient: id,
         rewardAccount: id.optional(),
+        // Issued only by the trusted funding service for a shared treasury.
+        payoutNetwork: id.optional(),
         currency,
         chargeUntil: time,
         grossMinor: positive,
@@ -39,6 +41,7 @@ export const commitment = z
     .strict()
     .refine(
         (o) =>
+            (!o.payoutNetwork || !!o.rewardAccount) &&
             o.grossMinor + o.surchargeMinor <= limit &&
             o.eligibleMinor <= o.grossMinor &&
             o.fundingRequiredMinor <= o.grossMinor &&

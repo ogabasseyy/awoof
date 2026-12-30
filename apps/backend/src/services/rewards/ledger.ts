@@ -304,7 +304,9 @@ export class RewardLedger {
                 await c.query<Row>(
                     `SELECT o.* FROM reward_test_orders o WHERE o.pool=$1 AND (o.id=$2 OR
                   (o.terms->>'rewardAccount'=$3 AND o.terms->>'recipient'=$4
-                   AND o.terms->>'merchant'=$5 AND o.terms->>'connectionId'=$6
+                   AND (o.terms->>'payoutNetwork'=$9 OR
+                       ($9::text IS NULL AND o.terms->>'payoutNetwork' IS NULL
+                        AND o.terms->>'merchant'=$5 AND o.terms->>'connectionId'=$6))
                    AND o.terms->>'currency'=$7 AND o.terms->>'feeMinor'=$8
                    AND NOT o.blocked AND o.projection->>'state' IN ('pending','available')
                    AND NOT EXISTS (SELECT 1 FROM reward_test_outbox p WHERE p.reward_id=o.id)))`,
@@ -317,6 +319,7 @@ export class RewardLedger {
                         o.connectionId,
                         o.currency,
                         String(o.feeMinor),
+                        o.payoutNetwork ?? null,
                     ],
                 )
             ).rows;
@@ -383,7 +386,11 @@ export class RewardLedger {
                 (p) =>
                     p.terms.pool !== rail.pool ||
                     p.terms.recipient !== first.terms.recipient ||
-                    p.terms.rewardAccount !== first.terms.rewardAccount,
+                    p.terms.rewardAccount !== first.terms.rewardAccount ||
+                    p.terms.payoutNetwork !== first.terms.payoutNetwork ||
+                    (!first.terms.payoutNetwork &&
+                        (p.terms.merchant !== first.terms.merchant ||
+                            p.terms.connectionId !== first.terms.connectionId)),
             )
         )
             throw Error('Wrong payout rail');
