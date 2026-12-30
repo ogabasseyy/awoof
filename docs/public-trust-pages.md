@@ -267,3 +267,7 @@ Owner — Partner implementation team. The [sandbox guide](../examples/provider-
 ### Settlement and transfer sandbox · 2026-12-20
 
 Partner implementation team owns the [opt-in sandbox](../examples/provider-sandbox/README.md). Evidence in settlement.test.mjs, sandbox-dispatch.mjs and reward-lifecycle.integration.ts covers statement mapping, test-only dispatch and recovery review. Paystack Test returned no matched settlement. A separate simulated allocation preceded a successful test transfer. Production settlement, pricing and bank delivery are unverified. No public endpoints, additional student records or public merchant commitments are introduced.
+
+### Sandbox cashback accumulation · 2026-12-30
+
+Partner implementation team owns the [threshold exercise](../examples/provider-sandbox/README.md). The reward lifecycle integration tests cover account isolation, concurrency, refunds and recovery. The opt-in sandbox dispatch verified two Paystack Test charges and one ₦50 test transfer after simulated funding. Scope is disposable PostgreSQL with a synthetic beneficiary. No public API, UI, contact, policy or live payout changes. A persistent account binding, production settlement, fees, operational review and bank delivery remain outside this exercise.

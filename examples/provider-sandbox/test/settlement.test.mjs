@@ -62,3 +62,65 @@ test('test subaccount statement ingestion requires an exact unambiguous match', 
   assert.equal(calls[0][1][0].paymentRef, undefined)
   assert.equal(calls[0][1][0].attemptRef, order.attemptRef)
 })
+
+test('threshold test rail is restricted to the exact opted-in payout', async (t) => {
+  const recipient = 'RCP_demo'
+  const provider = paystackTest({ key: 'sk_test_' + 'x'.repeat(24) })
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options.body) calls.push(JSON.parse(options.body).amount)
+    return Response.json({
+      status: true,
+      data: {
+        domain: 'test',
+        active: true,
+        recipient_code: recipient,
+        currency: 'NGN',
+        details: { bank_code: '057', account_number: '1000000001' },
+      },
+    })
+  })
+  const i = {
+    pool: 'test',
+    recipient,
+    fee: 0,
+    currency: 'NGN',
+    reference: 'aaaaaaaa-bbbb-4444-aaaa-bbbbbbbbbbbb',
+    amount: 5000,
+  }
+  const rail = await provider.rail('test', recipient, () => {}, 5000)
+  for (const amount of [4999, 5001, 50000]) await assert.rejects(rail.send({ ...i, amount }))
+  await rail.send(i)
+  assert.deepEqual(calls, [5000])
+  await assert.rejects(provider.rail('test', recipient, () => {}, 4999))
+})
+
+test('threshold checkout binds the test charge to its order and excludes fees', async (t) => {
+  const provider = paystackTest({ key: 'sk_test_' + 'x'.repeat(24) })
+  const order = { amount: 80000, merchantCheckoutId: 'a'.repeat(32), reference: 'awoof-qa-' + 'b'.repeat(32) }
+  const data = {
+    status: 'success',
+    domain: 'test',
+    currency: 'NGN',
+    metadata: { merchantCheckoutId: order.merchantCheckoutId },
+    requested_amount: 80000,
+    amount: 81219,
+    fees: 1219,
+    reference: order.reference,
+  }
+  let change = {}
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ status: true, data: { ...data, ...change } }),
+  )
+  assert.equal(await provider.verifyCheckout(order), 1219)
+  for (change of [
+    { domain: 'live' },
+    { status: 'reversed' },
+    { metadata: {} },
+    { reference: 'other' },
+    { fees: 0 },
+    { requested_amount: 81219 },
+  ]) {
+    await assert.rejects(provider.verifyCheckout(order))
+  }
+})
