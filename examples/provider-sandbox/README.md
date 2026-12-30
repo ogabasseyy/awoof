@@ -118,3 +118,14 @@ This is a private test integration. The API server does not start a payout proce
 4. Set the pool paused flag to true to stop new reservations across the pool, or set enabled to false for one connection. Neither cancels a reserved transfer. Reconcile by original reference only. Review late refunds, disputes and reversals against the corresponding order journal before enabling further payments. Never clear a reservation to force a retry.
 
 Run node scripts/test-postgres.mjs --reward-lifecycle from apps/backend. The optional Paystack Test command above now exercises persisted snapshots and the same worker. Settlement remains simulated. Transfer status comes from Paystack Test. Only the threshold variants verify Paystack Test charges. The default order and charge are synthetic. The two merchant labels share a single test business. Live statements, live transfers, bank ownership checks and real merchant permissions are outside this test.
+
+### Local worker rehearsal
+
+Use a private, empty PostgreSQL database named awoof_test_rewards, role awoof_test, Unix socket ~/.local/share/awoof-stage/sock on port 55487 and a private password file at ~/.local/share/awoof-stage/password. Create a private rewards directory alongside the socket directory. From apps/backend, use NODE_ENV=test with node_modules/.bin/tsx and these scripts.
+
+1. Run scripts/reward-stage.mjs init once on a fresh database. This enables two synthetic connections only.
+2. Run scripts/reward-stage-check.mjs with the absolute path to a trusted Baci tools/awoof-sandbox/checkout-feed.mjs. This creates temporary checkout tables, simulates two paid orders and balanced settlements, exercises a pending then failed refund and repeats ingestion. Each run creates new synthetic orders.
+3. Run scripts/reward-stage.mjs once or supervise scripts/reward-stage.mjs run under a single local service manager. Verify one new 5000-kobo stage_receipts row per pair, unchanged after restart. The rail can only write simulated receipts. Do not run both modes concurrently.
+4. Monitor rewards/health.json independently. Alert on a missing heartbeat, age over 180 seconds, failed sweep or nonzero unresolved or review count. The Mac agent requires a logged-in, awake host. No always-on production service is installed by these scripts.
+
+The local simulator is the source of truth for this database. Never use it to refresh a remote provider snapshot. For separate read-only Paystack Test checks, create checkoutSource with the approved test key, subaccount code, merchant alias, connection ID and locked merchantCheckoutId. Pass it as the checkoutFeed provider with gateway paystack. It checks the charge, refund history and single-payment settlement evidence. No settlement means no available funding. A partial return with an ambiguous fee or basket allocation requires review. An incomplete result must stop automatic release. Live feeds and independent merchant business onboarding remain separate.
