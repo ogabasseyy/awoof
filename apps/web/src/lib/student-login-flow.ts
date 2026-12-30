@@ -510,15 +510,22 @@ export type SsoDestinationInput = {
 };
 
 /**
- * Enrolled students continue to the validated requested page; anything else
- * with readable assurance continues to enrollment verification. Unavailable
+ * A hosted enrollment handoff checks eligibility on its own page. Otherwise
+ * readable, unverified status goes to enrollment verification. Unavailable
  * assurance stays signed in — benefits fail closed server-side.
  */
 export function ssoPostLoginDestination(input: SsoDestinationInput): string {
+    const destination = resolveStudentReturn(input.returnPath, input.origin);
     if (input.assuranceStatus === 'available'
         && input.studentAssurance
         && input.studentAssurance.studentStatus !== 'verified') {
+        if (destination.startsWith('/verify/student?')) {
+            const params = new URL(destination, input.origin).searchParams;
+            if (params.size === 3 && ['vendorId', 'campaignId', 'state'].every(key => params.get(key))) {
+                return destination;
+            }
+        }
         return '/student/verification';
     }
-    return resolveStudentReturn(input.returnPath, input.origin);
+    return destination;
 }

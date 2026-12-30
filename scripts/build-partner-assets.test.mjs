@@ -123,3 +123,11 @@ test('hosted enrollment documents the same callback and intent in both guides', 
     }
   }
 });
+
+test('the published disclosure grant contains only grantId', () => {
+  const api = JSON.parse(readFileSync(new URL('../apps/web/public/developers/merchant-api.json', import.meta.url), 'utf8'));
+  const schema = api.paths['/api/verification/disclosures'].post.responses['201'].content['application/json'].schema;
+  const data = schema.allOf.find(part => part.properties?.data).properties.data;
+  assert.equal(data.additionalProperties, false);
+  assert.deepEqual(Object.keys(data.properties), ['grantId']);
+});
