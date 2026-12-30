@@ -19,6 +19,10 @@ export class RewardWorker {
         recovered?: (count: number) => void) {
         const lock = await this.db.connect();
         const key = this.rail.pool;
+        const lost = new AbortController();
+        const onError = (error: Error) => lost.abort(error);
+        lock.on('error', onError);
+        const active = signal ? AbortSignal.any([signal, lost.signal]) : lost.signal;
         let held = false;
         try {
             held = (await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS ok', [key])).rows[0].ok;
@@ -27,6 +31,7 @@ export class RewardWorker {
             let review;
             try {
                 feeds = typeof input === 'function' ? await input() : input;
+                lost.signal.throwIfAborted();
                 const gates = await lock.query<{ merchant: string; connection: string; enabled: boolean }>(
                     'SELECT merchant,connection,enabled FROM reward_test_connections WHERE pool=$1', [key]);
                 if (!gates.rowCount) throw Error('Pool disabled');
@@ -64,13 +69,16 @@ export class RewardWorker {
                 review = await this.ledger.recover(this.rail);
                 recovered?.(review.length);
             }
-            const unresolved = await this.ledger.tick(this.rail, signal, new Map(feeds.map(f => [f.connectionId, f.observed])));
+            lost.signal.throwIfAborted();
+            const unresolved = await this.ledger.tick(this.rail, active, new Map(feeds.map(f => [f.connectionId, f.observed])));
+            lost.signal.throwIfAborted();
             return { review, unresolved };
         } finally {
             try {
-                if (held) await lock.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [key]);
+                if (held && !lost.signal.aborted) await lock.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [key]);
             } finally {
                 lock.release(true);
+                lock.off('error', onError);
             }
         }
     }
