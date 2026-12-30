@@ -10,6 +10,7 @@ import {
     saveAcademicProfile,
     type AcademicProgrammeReference,
 } from '../../services/academic-profile/academic-profile.service.js';
+import { assess, assessmentQuery, type AssessmentInput } from '../../services/verification/awoof-assessment.js';
 import { withTestClient } from './test-database.js';
 
 after(() => db.close());
@@ -447,5 +448,88 @@ test('default wiring reports pending assurance with no continuation for fresh fi
         }
         const boundProjection = await readAcademicProfile(pool, bound.userId, enabled);
         assert.equal(boundProjection.institution.binding, 'server_bound');
+    });
+});
+
+test('assessment recomputes a corrected entry route even when the saved estimate is stale', async () => {
+    await withTestClient(async (client) => {
+        await client.query('BEGIN');
+        try {
+            const universityId = await createUniversity(client, uniqueLabel());
+            const { userId } = await createStudent(client, universityId);
+            const sid = randomUUID();
+            const email = '240000000@live.unilag.edu.ng';
+            await client.query("UPDATE universities SET shortcode='unilag' WHERE id=$1", [universityId]);
+            await client.query(
+                `WITH approver AS (
+                    INSERT INTO users (email, role) VALUES ($2, 'admin') RETURNING id
+                 )
+                 INSERT INTO institution_login_policies
+                    (university_id, provider, issuer, provider_realm, enabled, approved_until, school_assertion_days, approved_by)
+                 SELECT $1, 'microsoft', 'https://issuer.example', 'example', true, now() + interval '1 day', 30, id FROM approver`,
+                [universityId, `review-${uniqueLabel()}@example.invalid`],
+            );
+            await client.query(
+                `INSERT INTO institution_login_domains (domain, university_id)
+                 VALUES ('live.unilag.edu.ng', $1)`, [universityId],
+            );
+            await client.query(
+                `INSERT INTO institution_login_domain_providers (domain, university_id, provider, policy_id)
+                 SELECT 'live.unilag.edu.ng', university_id, provider, id
+                 FROM institution_login_policies WHERE university_id=$1 AND provider='microsoft'`,
+                [universityId],
+            );
+            const identity = await client.query<{ id: string }>(
+                `INSERT INTO student_auth_identities (user_id, university_id, provider, issuer, subject, observed_email)
+                 VALUES ($1, $2, 'microsoft', 'https://issuer.example', $3, $4) RETURNING id`,
+                [userId, universityId, randomUUID(), email],
+            );
+            await client.query(
+                `UPDATE users SET email=$2, active_session_auth_identity_id=$3, active_session_id=$4,
+                    active_session_issued_at=now() WHERE id=$1`,
+                [userId, email, identity.rows[0]!.id, sid],
+            );
+            await client.query(
+                `INSERT INTO student_academic_profiles
+                    (user_id, student_id, canonical_institution_id, observed_identity_version,
+                     programme_state, programme_id, entry_year_state, entry_year, entry_route_state, entry_route,
+                     expected_graduation_year_state, expected_graduation_year, graduation_year_origin,
+                     estimate_basis_programme_id, estimate_basis_entry_year, estimate_basis_entry_route,
+                     estimate_basis_rule_id, estimate_basis_source_version, estimate_stale)
+                 SELECT user_id, id, university_id, identity_version,
+                     'supplied', 'awf-compsci', 'supplied', 2024, 'supplied', 'de_200',
+                     'supplied', 2028, 'calculated', 'awf-compsci', 2024, 'utme', 'prior-rule', 'prior-version', true
+                 FROM students WHERE user_id=$1`,
+                [userId],
+            );
+            const { rows } = await client.query<AssessmentInput>(assessmentQuery, [userId, sid]);
+            assert.deepEqual(assess(rows[0] ?? null, 2028), { decision: 'needs_confirmation', graduation: 2027 });
+            await client.query(
+                `WITH grant_row AS (
+                    INSERT INTO verification_consents (user_id, kind, university_id, notice_version)
+                    VALUES ($1, 'processing', $2, 'verification-v1') RETURNING id
+                 )
+                 INSERT INTO microsoft_verification_consents
+                    (user_id, university_id, processing_grant_id, provider_policy_version, notice_version, mode, scopes)
+                 SELECT $1, $2, id, 1, 'microsoft-v1', 'identity_only', ARRAY['openid'] FROM grant_row`,
+                [userId, universityId],
+            );
+            assert.equal((await client.query(assessmentQuery, [userId, sid])).rowCount, 1);
+            for (const change of [
+                'UPDATE microsoft_verification_consents SET withdrawn_at=clock_timestamp() WHERE university_id=$1',
+                'UPDATE universities SET is_active=false WHERE id=$1',
+                'UPDATE institution_login_domains SET is_active=false WHERE university_id=$1',
+                'DELETE FROM institution_login_domain_providers WHERE university_id=$1',
+                'UPDATE institution_login_policies SET enabled=false, approved_by=NULL WHERE university_id=$1',
+            ]) {
+                await client.query('SAVEPOINT authority');
+                await client.query(change, [universityId]);
+                const result = await client.query(assessmentQuery, [userId, sid]);
+                assert.equal(result.rowCount, 0, change);
+                await client.query('ROLLBACK TO SAVEPOINT authority');
+            }
+        } finally {
+            await client.query('ROLLBACK');
+        }
     });
 });

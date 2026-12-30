@@ -7,6 +7,10 @@
  */
 
 import { createHash } from 'node:crypto';
+import { getPool } from '../config/database.js';
+import { config } from '../config/env.js';
+import { isAcademicProfileCollectionEnabled } from '../services/academic-profile/academic-profile.service.js';
+import { assess, assessmentQuery, merchantPreview, type AssessmentInput } from '../services/verification/awoof-assessment.js';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { asyncHandler } from '../common/middleware/errorHandler.js';
@@ -35,6 +39,7 @@ export function isAcademicCataloguePath(method: string, path: string): boolean {
 export type AcademicProfileRouterOptions = {
     /** Test-only override for the pre-auth flood ceiling (production: 1000). */
     floodCeilingMax?: number;
+    sandboxCheckout?: (signal: NonNullable<ReturnType<typeof merchantPreview>>) => Promise<unknown>;
     /** Test-only override for the per-token session-work ceiling (production: 600). */
     tokenCeilingMax?: number;
 };
@@ -113,6 +118,38 @@ export function createStudentAcademicProfileRouter(
         legacyHeaders: false,
         keyGenerator: (req) => req.user?.id ?? req.ip ?? 'unknown',
     });
+
+    // Private student preview only. No change to the merchant exchange contract.
+    if (!config.isProduction && process.env.AWOOF_ASSESSMENT_SANDBOX === 'true') {
+        const checkout = options.sandboxCheckout;
+        if (checkout) {
+            router.post('/academic-profile/assessment-checkout', authenticate, requireRole('student'), asyncHandler(async (req, res) => {
+                res.set('Cache-Control', 'private, no-store');
+                if (!req.user?.sid || req.body?.confirm !== true || !isAcademicProfileCollectionEnabled(config.academicProfile)) {
+                    res.sendStatus(403);
+                    return;
+                }
+                const { rows } = await getPool().query<AssessmentInput>(assessmentQuery, [req.user.userId, req.user.sid]);
+                const signal = merchantPreview(assess(rows.length === 1 ? rows[0] ?? null : null));
+                if (!signal) {
+                    res.sendStatus(409);
+                    return;
+                }
+                const order = await checkout(signal);
+                res.json({ data: { signal, order } });
+            }));
+        }
+        router.get('/academic-profile/assessment-preview', authenticate, requireRole('student'), asyncHandler(async (req, res) => {
+            res.set('Cache-Control', 'private, no-store');
+            if (!req.user?.sid || !isAcademicProfileCollectionEnabled(config.academicProfile)) {
+                res.sendStatus(403);
+                return;
+            }
+            const { rows } = await getPool().query<AssessmentInput>(assessmentQuery, [req.user.userId, req.user.sid]);
+            const result = assess(rows.length === 1 ? rows[0] ?? null : null);
+            res.json({ data: { ...result, checkoutAvailable: Boolean(checkout), preview: merchantPreview(result) } });
+        }));
+    }
 
     /**
      * @route   GET /api/students/academic-profile

@@ -4,6 +4,8 @@ This dependency-free Node 24 example demonstrates the hosted redirect, fixed cal
 
 The reference is a single-process local integration example, not a production merchant application. It supports one active checkout cookie per browser; starting a second checkout replaces that cookie. Keep the original checkout state for reconciliation. Production systems need their own authenticated carts, multi-tab behavior, background reconciliation, shared durable storage, operational retention/deletion rules, refund/dispute ledger and HTTPS hosting. This example is not a widget and never asks your merchant backend to obtain a student JWT.
 
+The default simulator exercises synthetic enrollment receipts. A separate local demo can inject an Awoof assessment when starting the simulator. Its test receipt is marked `sandbox: true`, `assuranceMethod: awoof_assessment_v1` and `enrollmentConfirmed: false`. Use a fresh disposable database for each demo. Never accept these estimates as proof of current enrollment or as authorization for a live discount.
+
 ## Complete synthetic walkthrough
 
 From the repository root or extracted merchant-starter root (preserve both `packages/` and `examples/`), confirm Node 24:

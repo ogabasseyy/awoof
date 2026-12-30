@@ -544,6 +544,10 @@ test('a pending student continues to enrollment verification with independent la
         },
         headers: { 'access-control-allow-origin': '*' },
     }));
+    await page.route(`${apiOrigin}/api/students/academic-profile/assessment-preview`, (route) => route.fulfill({
+        json: { data: { decision: 'unavailable', checkoutAvailable: false, preview: null } },
+        headers: { 'access-control-allow-origin': '*' },
+    }));
     await page.route(`${apiOrigin}/api/verification/methods/*`, (route) => route.fulfill({
         json: { success: true, data: { methods: [] } },
         headers: { 'access-control-allow-origin': '*' },
@@ -577,8 +581,12 @@ test('a pending student continues to enrollment verification with independent la
     await page.waitForURL('**/student/verification');
     await expect(page.getByText('School account:', { exact: true })).toBeVisible();
     await expect(page.getByText('Student status:', { exact: true })).toBeVisible();
-    await expect(page.getByText(/The school connection is not yet available for your school/)).toBeVisible();
-    await expect(page.getByText(/cannot unlock discounts/)).toBeVisible();
+    await expect(page.getByText('Enrollment verification is not currently available for your school.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Verified (school email code)', { exact: true })).toBeVisible();
+    await expect(page.getByText('Pending', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Get verification help' })).toHaveAttribute('href', '/help');
+    await expect(page.getByRole('link', { name: 'Browse student offers' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send verification code' })).toHaveCount(0);
     api.assertNoUnexpectedRequests();
 });
 
