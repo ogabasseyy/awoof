@@ -138,6 +138,14 @@ function Request({
         <>
           <p>{status.notices.merchantDisclosure.text}</p>
           <p className="text-sm">Allow {name} to check your enrollment for a student discount.</p>
+          <nav aria-label="Before sharing" className="text-sm text-slate-700">
+            <p>These links open in a new tab.</p>
+            <div className="flex flex-wrap gap-x-4 gap-y-2 py-2 text-blue-800 underline">
+              <Link href="/privacy" target="_blank" rel="noopener noreferrer">Privacy</Link>
+              <Link href="/trust" target="_blank" rel="noopener noreferrer">Security and trust</Link>
+              <Link href="/help" target="_blank" rel="noopener noreferrer">Help</Link>
+            </div>
+          </nav>
           <button className={primary} disabled={busy} onClick={share}>
             {busy ? 'Returning…' : 'Allow and return'}
           </button>
