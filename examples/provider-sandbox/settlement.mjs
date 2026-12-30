@@ -7,6 +7,11 @@ function requireMatch(condition) {
 
 // The caller supplies an authenticated statement and the local commitment index.
 export async function ingest(ledger, statement, orders, occurredAt) {
+  const batch = allocationBatch(statement, orders, occurredAt)
+  return ledger.batch(batch.totalMinor, batch.lines)
+}
+
+export function allocationBatch(statement, orders, occurredAt) {
   const { connectionId, batchRef, totalMinor, currency, status, lines } = statement
   requireMatch(status === 'settled' && currency === 'NGN' && lines.length > 0 && lines.length <= 1000)
   const seen = new Set()
@@ -40,7 +45,7 @@ export async function ingest(ledger, statement, orders, occurredAt) {
   requireMatch(
     Number.isSafeInteger(totalMinor) && allocations.reduce((sum, l) => sum + l.amountMinor, 0) === totalMinor,
   )
-  return ledger.batch(totalMinor, allocations)
+  return { totalMinor, lines: allocations }
 }
 
 // Support only isolated, single-payment test subaccount batches. Never infer funding from a split.
@@ -89,7 +94,10 @@ export function paystackTest({ key }) {
     return result
   }
   return {
-    async verifyCheckout({ amount, reference, merchantCheckoutId, merchant }, expectedMerchant) {
+    async verifyCheckout(order, merchant) {
+      return (await this.payment(order, merchant)).fees
+    },
+    async payment({ amount, reference, merchantCheckoutId, merchant }, expectedMerchant) {
       requireMatch(merchant === expectedMerchant)
       requireMatch(/^awoof-qa-[a-f0-9]{32}$/.test(reference) && /^[a-f0-9]{32}$/.test(merchantCheckoutId))
       const { data: p } = await api('/transaction/verify/' + reference)
@@ -107,7 +115,59 @@ export function paystackTest({ key }) {
           p.requested_amount === amount &&
           p.amount === amount + p.fees,
       )
-      return p.fees
+      return { fees: p.fees, id: p.id, occurredAt: Date.parse(p.paid_at), chargedMinor: p.amount }
+    },
+    async refunds(id, order) {
+      requireMatch(Number.isSafeInteger(id) && id > 0)
+      const list = await api('/refund?transaction=' + id + '&perPage=100')
+      // A short first page is complete when Paystack omits metadata.
+      // A full page without a control total must be reconciled separately.
+      requireMatch(Array.isArray(list.data) && (list.meta === undefined
+        ? list.data.length < 100 : list.meta?.total === list.data.length))
+      const seen = new Set()
+      return list.data.map((r) => {
+        // Mixed baskets and fees require explicit refund allocation for partial returns.
+        const full = r.amount === order.grossMinor + order.surchargeMinor
+        const occurredAt = Date.parse(r.updatedAt ?? r.updated_at)
+        requireMatch(
+          r.domain === 'test' &&
+            r.transaction === id &&
+            r.currency === 'NGN' &&
+            Number.isSafeInteger(r.id) &&
+            r.id > 0 &&
+            !seen.has(r.id) &&
+            !r.dispute &&
+            Number.isSafeInteger(r.amount) &&
+            r.amount > 0 &&
+            (full ||
+              (order.eligibleMinor === order.grossMinor &&
+                !order.surchargeMinor &&
+                r.amount <= order.grossMinor)) &&
+            ['pending', 'processing', 'needs-attention', 'processed', 'failed'].includes(r.status) &&
+            Number.isSafeInteger(occurredAt) &&
+            occurredAt > 0,
+        )
+        seen.add(r.id)
+        const { connectionId, purchaseRef, attemptRef, paymentRef } = order
+        return {
+          type: 'adjustment',
+          kind: 'refund',
+          currency: 'NGN',
+          connectionId,
+          purchaseRef,
+          attemptRef,
+          paymentRef,
+          adjustmentRef: String(r.id),
+          sourceVersion: occurredAt,
+          occurredAt,
+          eventId: createHash('sha256')
+            .update(JSON.stringify(['refund', connectionId, r.id, occurredAt]))
+            .digest('hex'),
+          amountMinor: r.amount,
+          eligibleAdjustmentMinor: full ? order.eligibleMinor : r.amount,
+          status: ['processed', 'failed'].includes(r.status) ? r.status : 'pending',
+        }
+      })
     },
     async statements(code, expected) {
       requireMatch(/^ACCT_[a-zA-Z0-9]+$/.test(code))
@@ -198,4 +258,48 @@ export async function reconcileFunding(ledger, source, beneficiary, binding) {
   )
   await ingest(ledger, statement, [binding], statement.occurredAt)
   return true
+}
+
+// Read-only bridge for previously captured sandbox orders. Never synthesize a missing statement.
+export function checkoutSource({ key, code, merchant, connectionId, merchantCheckoutId }) {
+  const source = paystackTest({ key })
+  return async (order) => {
+    requireMatch(
+      order.mode === 'test' &&
+        order.gateway === 'paystack' &&
+        order.connectionId === connectionId &&
+        order.merchant === merchant &&
+        ['qa-electronics', 'qa-travel'].includes(merchant),
+    )
+    const payment = await source.payment(
+      { amount: order.grossMinor, reference: order.paymentRef, merchantCheckoutId, merchant },
+      merchant,
+    )
+    requireMatch(
+      payment.fees === order.surchargeMinor &&
+        Number.isSafeInteger(payment.occurredAt) &&
+        payment.occurredAt > 0 &&
+        Number.isSafeInteger(payment.id) &&
+        payment.id > 0,
+    )
+    const adjustments = await source.refunds(payment.id, order)
+    const statements = await source.statements(code, {
+      ...order,
+      id: payment.id,
+      amountMinor: order.fundingRequiredMinor,
+    })
+    return {
+      adjustments,
+      statements,
+      receipt: {
+        mode: 'test',
+        status: 'success',
+        currency: 'NGN',
+        connectionId,
+        paymentRef: order.paymentRef,
+        chargedMinor: payment.chargedMinor,
+        occurredAt: payment.occurredAt,
+      },
+    }
+  }
 }
