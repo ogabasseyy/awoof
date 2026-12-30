@@ -5,11 +5,11 @@
   "files": [
     {
       "path": "/developers/merchant-api.json",
-      "sha256": "970fd88c2b9883715264863adafdb871539fe3b011c68f8a01ff013ea990d067"
+      "sha256": "2af34d16fbd2ed2c16ce9f7d9cf4684ae91ede2de46ceeadfac0e9334f6a175c"
     },
     {
       "path": "/developers/merchant-starter.tar.gz",
-      "sha256": "1376aacf57309019a02bb70e725b1195e303294cef8bc54a71acae7f49cd1f9c"
+      "sha256": "fa39474e98fbf417e11427567b44072ecf141ce6f3432c65a93f1033fde51858"
     }
   ],
   "prospectiveConnections": {

@@ -45,3 +45,22 @@ test('every provider capability defaults unconfigured; contract reference gate b
   assert.equal(result.status, 'unconfigured'); assert.equal(executed, false);
   assert.equal((await invokeConfiguredAdapter({ status: 'configured', capability: 'google_entitlement', contractReference: ' ', execute: async () => { executed = true; } }, {})).status, 'unconfigured'); assert.equal(executed, false);
 });
+test('merchant-owned offer needs current enrollment and matching intent, never a payment', async () => {
+  const input = { code:'x'.repeat(43), campaignId:'meal-123', purpose:'10% off food', idempotencyKey:'once' };
+  const receipt = { campaignId:input.campaignId, purpose:input.purpose, receiptId:'a5ba1111-1111-4111-8111-111111111111',
+    merchantSubject:'a5ba1111-1111-4111-8111-111111111112', institutionId:'a5ba1111-1111-4111-8111-111111111113',
+    eligible:true, assuranceMethod:'enrollment', verifiedAt:new Date(Date.now()-10000).toISOString(), validUntil:new Date(Date.now()+60000).toISOString() };
+  let data = receipt;
+  const client = new AwoofPartnerClient({apiOrigin:'https://api.example.test', webOrigin:'https://example.test', privateKey:'awoof_test',
+    fetch:async(url,opts)=>{
+      assert.equal(url,'https://api.example.test/api/merchant-verification/exchange');
+      assert.deepEqual(JSON.parse(opts.body),{code:input.code,campaignId:input.campaignId,idempotencyKey:'once'});
+      return Response.json({success:true,data});
+    }});
+  assert.deepEqual(await client.verifyEnrollment(input),receipt);
+  for (const delta of [{eligible:false},{campaignId:'other'},{purpose:'other'},{assuranceMethod:'student_email'},
+    {validUntil:'invalid'},{validUntil:new Date(0).toISOString()},{benefitAuthorizationId:'product'},{merchantSubject:null}]) {
+    data = {...receipt,...delta};
+    await assert.rejects(client.verifyEnrollment(input));
+  }
+});

@@ -6,7 +6,7 @@ import styles from './guide.module.css';
 
 const groups = [
   ['Getting started', [
-    ['quickstart', 'Sample checkout'], ['downloads', 'Downloads and tests'],
+    ['verification-only', 'Verify without payments'], ['quickstart', 'Sample checkout'], ['downloads', 'Downloads and tests'],
     ['connected-test', 'Connect your server'], ['checkout-checks', 'Stop or retry'],
   ]],
   ['Integration', [

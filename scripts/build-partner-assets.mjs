@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib';
 
 const repository = resolve(import.meta.dirname, '..');
 export const partnerOperations = [
+  ['/api/verification/disclosures', 'post'],
   ['/api/merchant-verification/assertions', 'post'],
   ['/api/merchant-verification/exchange', 'post'],
   ['/api/merchant-verification/claim-sessions', 'post'],

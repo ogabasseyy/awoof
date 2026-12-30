@@ -277,3 +277,7 @@ Partner implementation team owns the [threshold exercise](../examples/provider-s
 ### Cross-merchant sandbox · 2026-12-30
 
 Partner implementation team owns the [shared network exercise](../examples/provider-sandbox/README.md). Ledger and adapter tests cover separate network membership, beneficiary isolation, refund attribution and checkout metadata. Two synthetic merchants on one Paystack Test business produced a single verified test payout with simulated settlement. No public interface, policy or live activation changed. Independent merchant onboarding, treasury controls and production reconciliation remain unverified.
+
+### Merchant-owned verification pilot
+
+The /developers verification-only walkthrough and partner SDK verifyEnrollment cover an approved student handoff with no product or payment authorization. Evidence includes merchant-assertion.integration.ts, packages/partner-sdk/test/client.test.js and public-partner.spec.ts. Deployment, real institution coverage and merchant onboarding remain separate. Do not claim a named merchant is connected.
