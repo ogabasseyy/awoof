@@ -89,7 +89,8 @@ export function paystackTest({ key }) {
     return result
   }
   return {
-    async verifyCheckout({ amount, reference, merchantCheckoutId }) {
+    async verifyCheckout({ amount, reference, merchantCheckoutId, merchant }, expectedMerchant) {
+      requireMatch(merchant === expectedMerchant)
       requireMatch(/^awoof-qa-[a-f0-9]{32}$/.test(reference) && /^[a-f0-9]{32}$/.test(merchantCheckoutId))
       const { data: p } = await api('/transaction/verify/' + reference)
       requireMatch(
@@ -98,6 +99,7 @@ export function paystackTest({ key }) {
           p.currency === 'NGN' &&
           p.reference === reference &&
           p.metadata?.merchantCheckoutId === merchantCheckoutId &&
+          p.metadata?.merchant === merchant &&
           Number.isSafeInteger(amount) &&
           amount > 0 &&
           Number.isSafeInteger(p.fees) &&

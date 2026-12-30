@@ -467,14 +467,20 @@ async function smallReward(
     amount: number,
     account = 'student-a',
     recipient = s.order.recipient,
+    partner?: { merchant: string; connectionId: string; payoutNetwork?: string },
 ) {
     const ref = randomUUID();
-    const scope = { purchaseRef: ref, attemptRef: ref };
+    const scope = {
+        purchaseRef: ref,
+        attemptRef: ref,
+        connectionId: partner?.connectionId ?? s.order.connectionId,
+    };
     const funding = amount + Math.floor(amount / 5);
     const id = await s.ledger.commit({
         ...s.order,
         ...scope,
         recipient,
+        ...partner,
         rewardAccount: account,
         paymentRef: ref,
         holdRef: ref,
@@ -563,6 +569,35 @@ test('a pre-release refund drops out and an uncertain pooled transfer is never r
     s.receipts.set(sent.reference, { ...sent, status: 'success' });
     await s.engine().recover(s.rail);
     for (const key of [first.id, second.id]) assert.equal((await s.ledger.inspect(key)).state, 'paid');
+});
+
+test('only the same funded network and student can cross merchant boundaries', async (t) => {
+    const s = await setup(t, 6000);
+    const purchase = (amount: number, merchant: string, payoutNetwork?: string, account = 'student-a') =>
+        smallReward(s, amount, account, s.order.recipient, {
+            merchant,
+            connectionId: randomUUID(),
+            ...(payoutNetwork && { payoutNetwork }),
+        });
+    const a = await purchase(4000, 'electronics', 'partners');
+    const separate = await purchase(1000, 'books', 'other');
+    const local = await purchase(1000, 'electronics');
+    const other = await purchase(1000, 'travel', 'partners', 'student-b');
+    s.advance();
+    await s.ledger.tick(s.rail);
+    assert.equal(s.sent.length, 0);
+    const b = await purchase(1000, 'travel', 'partners');
+    await Promise.all([s.engine().tick(s.rail), s.engine().tick(s.rail)]);
+    assert.deepEqual(
+        s.sent.map((i) => [i.amount, i.fee]),
+        [[5000, 1000]],
+    );
+    for (const item of [separate, local, other])
+        assert.equal((await s.ledger.inspect(item.id)).state, 'available');
+    await s.ledger.accept(a.refund);
+    assert.deepEqual(await s.engine().recover(s.rail), [{ id: a.id, amount: 4000, state: 'review' }]);
+    assert.equal((await s.ledger.inspect(b.id)).state, 'paid');
+    assert.equal((await s.ledger.inspect(b.id)).commission, 200);
 });
 
 test('a concurrent terminal reversal takes precedence over an unavailable lookup', async (t) => {

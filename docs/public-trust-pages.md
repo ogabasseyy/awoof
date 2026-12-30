@@ -273,3 +273,7 @@ Partner implementation team owns the [opt-in sandbox](../examples/provider-sandb
 ### Sandbox cashback accumulation · 2026-12-30
 
 Partner implementation team owns the [threshold exercise](../examples/provider-sandbox/README.md). The reward lifecycle integration tests cover account isolation, concurrency, refunds and recovery. The opt-in sandbox dispatch verified two Paystack Test charges and one ₦50 test transfer after simulated funding. Scope is disposable PostgreSQL with a synthetic beneficiary. No public API, UI, contact, policy or live payout changes. A persistent account binding, production settlement, fees, operational review and bank delivery remain outside this exercise.
+
+### Cross-merchant sandbox · 2026-12-30
+
+Partner implementation team owns the [shared network exercise](../examples/provider-sandbox/README.md). Ledger and adapter tests cover separate network membership, beneficiary isolation, refund attribution and checkout metadata. Two synthetic merchants on one Paystack Test business produced a single verified test payout with simulated settlement. No public interface, policy or live activation changed. Independent merchant onboarding, treasury controls and production reconciliation remain unverified.
