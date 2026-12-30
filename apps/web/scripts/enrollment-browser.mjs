@@ -23,6 +23,7 @@ export async function exercise({ vendorId, studentEmail, password, apiOrigin, ke
       'access-control-allow-headers': 'authorization,content-type',
       'access-control-allow-methods': 'POST,GET,OPTIONS',
     };
+    let needsReview = true;
     await page.route('http://127.0.0.1:3108/api/**', async (route) => {
       const req = route.request();
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -39,6 +40,11 @@ export async function exercise({ vendorId, studentEmail, password, apiOrigin, ke
       )
         return route.abort();
       const response = await route.fetch({ url: apiOrigin + path, maxRedirects: 0 });
+      if (path === '/api/verification/status' && needsReview) {
+        const payload = await response.json();
+        payload.data.eligibility = { eligible: false };
+        return route.fulfill({ json: payload, headers: cors });
+      }
       await route.fulfill({ response, headers: { ...response.headers(), ...cors } });
     });
     let placed = false;
@@ -117,6 +123,14 @@ export async function exercise({ vendorId, studentEmail, password, apiOrigin, ke
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await page.getByPlaceholder('Enter your Awoof password').fill(password);
     await page.getByRole('button', { name: 'Login', exact: true }).click();
+    const review = page.getByRole('link', { name: /Review student status/ });
+    await review.waitFor();
+    assert.equal(await review.getAttribute('target'), '_blank');
+    assert.equal(await review.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(await review.getAttribute('href'), '/student/verification');
+    assert.equal(page.url(), url);
+    needsReview = false;
+    await page.getByRole('button', { name: 'Check again' }).click();
     await page.getByRole('button', { name: 'Allow and return' }).click();
     if (bundle) {
       await page.getByText('₦5100', { exact: true }).waitFor();

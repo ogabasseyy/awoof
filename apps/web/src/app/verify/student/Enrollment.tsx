@@ -145,9 +145,13 @@ function Request({
       ) : (
         <>
           <p>We couldn’t confirm current enrollment.</p>
-          <a className="underline" href={'/student/verification?redirect=' + encodeURIComponent(path)}>
-            Review student status
+          <a className="underline" href="/student/verification" target="_blank" rel="noopener noreferrer">
+            Review student status (opens in a new tab)
           </a>
+          <p>After verifying, return to this tab and check again.</p>
+          <button className={primary} onClick={() => window.location.reload()}>
+            Check again
+          </button>
         </>
       )}
       <button className="block w-full py-3 text-blue-800" disabled={busy} onClick={() => back()}>
