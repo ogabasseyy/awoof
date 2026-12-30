@@ -7,6 +7,11 @@ function requireMatch(condition) {
 
 // The caller supplies an authenticated statement and the local commitment index.
 export async function ingest(ledger, statement, orders, occurredAt) {
+  const batch = allocationBatch(statement, orders, occurredAt)
+  return ledger.batch(batch.totalMinor, batch.lines)
+}
+
+export function allocationBatch(statement, orders, occurredAt) {
   const { connectionId, batchRef, totalMinor, currency, status, lines } = statement
   requireMatch(status === 'settled' && currency === 'NGN' && lines.length > 0 && lines.length <= 1000)
   const seen = new Set()
@@ -40,7 +45,7 @@ export async function ingest(ledger, statement, orders, occurredAt) {
   requireMatch(
     Number.isSafeInteger(totalMinor) && allocations.reduce((sum, l) => sum + l.amountMinor, 0) === totalMinor,
   )
-  return ledger.batch(totalMinor, allocations)
+  return { totalMinor, lines: allocations }
 }
 
 // Support only isolated, single-payment test subaccount batches. Never infer funding from a split.
