@@ -1,3 +1,4 @@
+import { nonceHash } from '../../../packages/partner-sdk/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -55,4 +56,92 @@ test('synthetic full browser checkout rejects nonce/replay and persists a single
     assert.equal((await request('/reconcile', { method: 'POST', headers: { Cookie: cookie, Origin: 'https://evil.example' } })).status, 403);
     assert.equal((await request('/webhooks/paystack', { method: 'POST' })).status, 503);
   } finally { await close(merchant); await close(simulator); rmSync(directory, { recursive: true, force: true }); }
+});
+
+for (const scenario of ['no code', 'mode change', 'same assessment', 'invalid', 'denied', 'old rejection']) {
+  test(`synthetic assessment binds the issued claim across restart: ${scenario}`, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'awoof-mode-'));
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const options = { origin, merchantOrigin: 'http://127.0.0.1:4100', dbPath: join(directory, 'sim.sqlite') };
+    const assessment = { assuranceMethod: 'awoof_assessment_v1', sandbox: true, enrollmentConfirmed: false, decision: scenario === 'denied' ? 'needs_confirmation' : scenario === 'invalid' ? 'unknown' : 'likely_student' };
+    let app = createSimulator({ ...options, assessment });
+    const post = (path, body) => fetch(origin + path, { method: 'POST', redirect: 'manual', body,
+      headers: { Origin: origin, Connection: 'close', Authorization: 'Bearer awoof_synthetic_local_only' } });
+    try {
+      await listen(app.server, port);
+      const browserNonce = 'a'.repeat(64);
+      const merchantCheckoutId = 'synthetic-checkout';
+      const start = () => post('/api/merchant-verification/claim-sessions', JSON.stringify({
+        merchantCheckoutId, productId, origin: options.merchantOrigin, browserNonceHash: nonceHash(browserNonce),
+      }));
+      if (scenario === 'old rejection') {
+        app.store.put('old', { id: 'old', mode: 'rejected', checkout: merchantCheckoutId, nonceHash: nonceHash(browserNonce) });
+      }
+      const response = await start();
+      if (scenario === 'old rejection') assert.equal(response.status, 201);
+      const exchange = { merchantCheckoutId, campaignId: merchantCheckoutId, browserNonce, idempotencyKey: 'demo' };
+      if (scenario === 'invalid') {
+        assert.equal(response.status, 403);
+        assert.equal(app.store.find(row => row.checkout === merchantCheckoutId), undefined);
+      } else if (scenario !== 'no code') {
+        const { data } = await response.json();
+        const claim = await post('/synthetic/claim', new URLSearchParams({ session: data.claimSessionId, scenario: 'eligible' }));
+        if (scenario === 'denied') assert.equal(claim.status, 403);
+        else exchange.code = new URL(claim.headers.get('location')).searchParams.get('assertion');
+      } else assert.equal(response.status, 201);
+      await close(app);
+      app = createSimulator(scenario === 'mode change' ? options : { ...options, assessment: { ...assessment, decision: 'likely_student' } });
+      await listen(app.server, port);
+      if (scenario === 'invalid' || scenario === 'denied') assert.equal((await start()).status, 201);
+      const result = await post('/api/merchant-verification/exchange', JSON.stringify(exchange));
+      if (scenario === 'same assessment' || scenario === 'old rejection') {
+        assert.equal(result.status, 200);
+        const receipt = (await result.json()).data;
+        assert.equal(receipt.assuranceMethod, 'awoof_assessment_v1');
+        assert.equal(receipt.enrollmentConfirmed, false);
+      } else assert.equal(result.status, 400);
+    } finally {
+      await close(app);
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+}
+
+test('legacy untagged starter sessions resume, claim, exchange and report only in enrollment mode', async () => {
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const merchantOrigin = 'http://127.0.0.1:4100';
+  const browserNonce = 'b'.repeat(64);
+  const legacy = { id: 'legacy', checkout: 'previous', productId, nonceHash: nonceHash(browserNonce), expiresAt: Date.now() + 60000 };
+  const post = (path, body) => fetch(origin + path, { method: 'POST', redirect: 'manual', body,
+    headers: { Origin: origin, Connection: 'close', Authorization: 'Bearer awoof_synthetic_local_only' } });
+  const assessment = { assuranceMethod: 'awoof_assessment_v1', sandbox: true, enrollmentConfirmed: false, decision: 'likely_student' };
+  for (const signal of [assessment, undefined]) {
+    const app = createSimulator({ origin, merchantOrigin, dbPath: ':memory:', assessment: signal });
+    try {
+      await listen(app.server, port);
+      app.store.put(legacy.id, legacy);
+      const resume = await post('/api/merchant-verification/claim-sessions', JSON.stringify({
+        merchantCheckoutId: legacy.checkout, productId, origin: merchantOrigin, browserNonceHash: legacy.nonceHash,
+      }));
+      assert.equal(resume.status, signal ? 409 : 200);
+      const claim = await post('/synthetic/claim', new URLSearchParams({ session: legacy.id, scenario: 'eligible' }));
+      if (signal) { assert.equal(claim.status, 403); continue; }
+      const code = new URL(claim.headers.get('location')).searchParams.get('assertion');
+      app.store.put(legacy.id, { ...legacy, code });
+      const exchange = await post('/api/merchant-verification/exchange', JSON.stringify({
+        merchantCheckoutId: legacy.checkout, campaignId: legacy.checkout, browserNonce, idempotencyKey: 'demo', code,
+      }));
+      assert.equal(exchange.status, 200);
+      const receipt = (await exchange.json()).data;
+      assert.equal(receipt.assuranceMethod, 'enrollment');
+      app.store.put(legacy.id, { ...legacy, code, receipt });
+      const report = await post('/api/vendors/transactions/report', JSON.stringify({
+        productId, benefitAuthorizationId: receipt.benefitAuthorizationId, amount: 80000,
+        paymentGateway: 'other', paymentReference: 'synthetic_legacy',
+      }));
+      assert.equal(report.status, 200);
+    } finally { await close(app); }
+  }
 });

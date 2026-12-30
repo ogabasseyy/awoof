@@ -8,11 +8,14 @@ if (browserMode !== 'dev' && browserMode !== 'production') {
 
 const webServerCommand = browserMode === 'production'
   ? 'NEXT_PUBLIC_API_URL=http://127.0.0.1:3108 NEXT_TELEMETRY_DISABLED=1 node scripts/serve-browser-production.mjs'
-  : 'NEXT_PUBLIC_API_URL=http://127.0.0.1:3108 NEXT_TELEMETRY_DISABLED=1 npm run dev -- --webpack --hostname 127.0.0.1 --port 3107';
+  : 'NEXT_PUBLIC_ASSESSMENT_SANDBOX=true NEXT_PUBLIC_API_URL=http://127.0.0.1:3108 NEXT_TELEMETRY_DISABLED=1 npm run dev -- --webpack --hostname 127.0.0.1 --port 3107';
 
 export default defineConfig({
   testDir: './tests/browser',
-  testIgnore: 'microsoft-verification.spec.ts',
+  // Only the dev server builds with the private assessment preview enabled.
+  testIgnore: browserMode === 'production'
+    ? ['microsoft-verification.spec.ts', 'student-assessment.spec.ts', 'ogabassey-assessment.spec.ts']
+    : 'microsoft-verification.spec.ts',
   fullyParallel: false,
   forbidOnly: true,
   retries: 0,
