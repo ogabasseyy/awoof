@@ -17,8 +17,37 @@ Origins are bare HTTPS origins. HTTP is available only for explicitly allowed lo
 
 Use this path when your app funds and applies its own offer, including a delivery promotion, ticket or subscription. Obtain an approved student handoff, merchant ID, allowed origin, private key and institution coverage from Awoof first. There is no general self-service verification URL. The local product simulator below does not implement this handoff.
 
-1. Create a unique campaignId and idempotencyKey on your server. Persist them with the signed-in customer, cart or booking version, exact agreed purpose, one-time callback state and a short expiry.
-2. In the approved handoff Awoof obtains student consent for your merchant, origin and purpose, and issues an assertion without a product. Never ask the student for credentials or tokens. Validate the returning state, session and expiry against the saved attempt.
+1. On your server create a fresh attempt and persist it with the signed-in customer, cart or booking version, vendor ID, institution policy and short expiry. Require a same-browser secure session cookie on return. Use a random state per attempt and the exact purpose below.
+
+```js
+import { randomBytes, randomUUID } from 'node:crypto';
+const attempt = {
+  campaignId: randomBytes(16).toString('hex'),
+  state: randomBytes(32).toString('hex'),
+  idempotencyKey: randomUUID(),
+  purpose: 'student-discount'
+};
+const location = awoof.buildEnrollmentUrl({
+  vendorId: process.env.AWOOF_VENDOR_ID,
+  campaignId: attempt.campaignId, state: attempt.state
+});
+// Persist the attempt before redirecting the browser to location.
+```
+
+2. Awoof handles sign-in and consent. Serve a minimal callback at your registered HTTPS origin under /awoof/verification with no analytics or third-party scripts. Read the fragment once, remove it immediately and POST to your own server using your usual CSRF protection.
+
+```js
+const fields = new URLSearchParams(window.location.hash.slice(1));
+history.replaceState(null, '', '/awoof/verification');
+const response = await fetch('/student-discount/complete', {
+  method: 'POST', credentials: 'same-origin',
+  headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+  body: JSON.stringify({ state: fields.get('state'), code: fields.get('code'), result: fields.get('result') })
+});
+```
+
+Validate the state against the active session and stored attempt. Reject expired, missing, cross-account or mismatched attempts. Treat result=cancelled as a stop and invalidate that attempt. Otherwise require a code and no result. No browser value grants eligibility. Never log the fragment, state, code or callback body. A missing receipt can also mean cancellation or an outage. Never label the shopper ineligible on that basis.
+
 3. Exchange the single-use code on your server within two minutes. Keep it out of logs. Use the client configured above.
 
 ```js

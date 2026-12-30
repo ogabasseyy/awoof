@@ -64,3 +64,12 @@ test('merchant-owned offer needs current enrollment and matching intent, never a
     await assert.rejects(client.verifyEnrollment(input));
   }
 });
+
+test('hosted enrollment uses opaque bindings and a fixed Awoof path', () => {
+  const sdk = new AwoofPartnerClient({apiOrigin:'https://api.example',webOrigin:'https://web.example',privateKey:'awoof_example'});
+  const intent = {vendorId:'12d45298-a7fd-4033-abc0-d389961187df',campaignId:'c'.repeat(32),state:'b'.repeat(64)};
+  const url = new URL(sdk.buildEnrollmentUrl(intent));
+  assert.equal(url.origin + url.pathname, 'https://web.example/verify/student');
+  assert.deepEqual(Object.fromEntries(url.searchParams), intent);
+  for (const field of Object.keys(intent)) assert.throws(() => sdk.buildEnrollmentUrl({...intent,[field]:'bad'}));
+});

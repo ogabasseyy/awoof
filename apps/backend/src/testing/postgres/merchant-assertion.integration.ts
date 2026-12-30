@@ -86,12 +86,25 @@ test('merchant assertion authority: exact bindings, single use, immutable retry 
         const studentEmail = (await client.query(`SELECT lower(btrim(email)) AS email FROM users WHERE id=$1`,[student])).rows[0].email as string;
         assert.equal((await inTransaction(client,()=>applyEnrollmentDecision(client,snapshot,{outcome:'verified',email:studentEmail,
             registrationNumber:'MERCHANT-1',validUntil:new Date(Date.now()+30*86_400_000),source:ENROLLMENT_SOURCE}))).eligible,true);
-        const vendor = (await client.query("INSERT INTO vendors (user_id,name,status) VALUES ($1,$2,'active') RETURNING id",[owner,label])).rows[0].id;
-        const origin = 'https://ogabassey.example';
-        await client.query("INSERT INTO widget_configs (vendor_id,allowed_domains,allowed_origins,api_key,status) VALUES ($1,ARRAY['ogabassey.example'],ARRAY[$2],$3,'active')",[vendor,origin,label]);
+        const browser = process.env.AWOOF_TEST_ENROLLMENT_BROWSER === '1';
+        const vendor = browser ? '7bd20031-373f-43ce-b6ba-d7bd19384d66' : randomUUID();
+        await client.query("INSERT INTO vendors (id,user_id,name,status) VALUES ($1,$2,$3,'active')",[vendor,owner,label]);
+        const origin = browser ? 'https://delivery.example' : 'https://ogabassey.example';
+        await client.query("INSERT INTO widget_configs (vendor_id,allowed_domains,allowed_origins,api_key,status) VALUES ($1,ARRAY[$2]::text[],ARRAY[$3]::text[],$4,'active')",[vendor,new URL(origin).hostname,origin,label]);
         const key = await rotateReportingKey(pool,owner);
         const app = express();
         app.use(express.json());
+        const password = randomUUID()+'!Qa9';
+        if (browser) {
+            const {passwordService} = await import('../../services/auth/password.service.js');
+            await client.query('UPDATE users SET password_hash=$2 WHERE id=$1',[student,await passwordService.hashPassword(password)]);
+            const {createAuthRouter} = await import('../../routes/auth.routes.js');
+            // This fixture has no Redis service or external school directory.
+            app.use('/api/auth',createAuthRouter(undefined, {
+                checkQuota: async () => undefined,
+                resolveLoginOptions: async () => ({password:true,providers:[],registration:true,recovery:false}),
+            }));
+        }
         app.use('/api/verification', createVerificationRouter());
         app.use('/api/merchant-verification', createMerchantVerificationRouter({pool}));
         app.use(errorHandler);
@@ -103,6 +116,11 @@ test('merchant assertion authority: exact bindings, single use, immutable retry 
             assert.ok(address && typeof address !== 'string');
             const apiOrigin = 'http://127.0.0.1:' + address.port;
             const token = jwtService.generateAccessToken({userId:student, email:studentEmail, role:'student'});
+            if (browser) {
+                const path = '../web/scripts/enrollment-browser.mjs';
+                const harness = await import(new URL(path,'file://' + process.cwd() + '/').href);
+                await harness.exercise({vendorId:vendor,studentEmail,password,apiOrigin,key,origin});
+            }
             const post = async (path: string, body: object, bearer: string, status: number) => {
                 const response = await fetch(apiOrigin + path, {method:'POST', headers:{
                     authorization: 'Bearer ' + bearer, 'content-type':'application/json',

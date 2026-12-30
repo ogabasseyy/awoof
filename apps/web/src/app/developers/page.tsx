@@ -36,8 +36,8 @@ export default function DevelopersPage() {
             <p>Already run your own discounts? Use an enrollment receipt. You decide the price and keep your checkout, vouchers and payment provider. For example, a delivery app can take 10% off ₦5,000 of food and leave a ₦600 delivery fee unchanged. The customer pays ₦5,100.</p>
             <p className={styles.note}>This requires an approved handoff with Awoof. The sample checkout below demonstrates a different, product-based integration. Before building, confirm your merchant ID, exact HTTPS origin, private server key, supported institutions and student return flow with Awoof.</p>
             <ol className={styles.steps}>
-              <li><strong>Start on your server</strong><p>Generate a unique campaignId per attempt and a separate idempotencyKey (UUIDs work). Store both with the signed-in customer, cart version, purpose and a short expiry. Keep identifiers opaque. Never include email or order details.</p></li>
-              <li><strong>Get the student’s permission</strong><p>On the Awoof side, the signed-in student approves disclosure to your merchant for the exact purpose. Awoof records consent via <code>POST /api/verification/disclosures</code>, then requests <code>POST /api/merchant-verification/assertions</code> with vendorId, origin, purpose, campaignId and disclosureGrantId. Omit productId. Your server receives only the single-use code through the agreed handoff. Never collect the student’s Awoof credentials.</p></li>
+              <li><strong>Start on your server</strong><p>Generate a random campaignId (16 bytes in lowercase hex), state (32 bytes in lowercase hex) and separate idempotencyKey (UUID). Store them with the customer session, cart version, purpose <code>student-discount</code> and a short expiry. Redirect to <code>client.buildEnrollmentUrl({'{ vendorId, campaignId, state }'})</code> on approved deployments. Keep identifiers opaque. Never include email or order details.</p></li>
+              <li><strong>Get the student’s permission</strong><p>On the Awoof side, the signed-in student approves disclosure to your merchant for the exact purpose. Awoof records consent via <code>POST /api/verification/disclosures</code>, then requests <code>POST /api/merchant-verification/assertions</code> with vendorId, origin, purpose, campaignId and disclosureGrantId. Omit productId. Awoof returns the browser to <code>/awoof/verification</code> on your registered HTTPS origin. Read the URL fragment, clear it immediately and POST the state and code to your own server. Match the original session and state. If you receive <code>result=cancelled</code>, close the attempt without a discount. The starter SDK README includes callback code. Never collect the student’s Awoof credentials.</p></li>
               <li><strong>Exchange within two minutes</strong><p>Match the returning session and protect your callback against CSRF. Use the server SDK in the starter download. The SDK posts code, campaignId and idempotencyKey to <code>POST /api/merchant-verification/exchange</code> with your private bearer key and checks the receipt against your saved purpose.</p></li>
             </ol>
             <Command label="Verify enrollment on the merchant server" action="enrollment example" title="Node.js · server only" text={`import { AwoofPartnerClient } from './packages/partner-sdk/index.js';
@@ -48,8 +48,8 @@ const client = new AwoofPartnerClient({
 });
 // Load attempt and eligibleFoodKobo from your server-side cart.
 const receipt = await client.verifyEnrollment({
-  code, campaignId: attempt.id, purpose: attempt.purpose,
-  idempotencyKey: attempt.retryKey
+  code, campaignId: attempt.campaignId, purpose: attempt.purpose,
+  idempotencyKey: attempt.idempotencyKey
 });
 // Example in kobo, rounded down. Exclude delivery and fees.
 const discount = Math.floor(eligibleFoodKobo / 10);`} />

@@ -28,6 +28,14 @@ export class AwoofPartnerClient {
     if (!response.ok || body?.success !== true) throw new AwoofApiError(response.status, body);
     return body.data;
   }
+  buildEnrollmentUrl({ vendorId, campaignId, state }) {
+    if (![vendorId,campaignId,state].every(x => typeof x === 'string') ||
+        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(vendorId) ||
+        !/^[a-f0-9]{32}$/.test(campaignId) || !/^[a-f0-9]{64}$/.test(state)) throw Error('Invalid enrollment request');
+    const url = new URL('/verify/student',this.#web);
+    url.search = new URLSearchParams({ vendorId, campaignId, state }).toString();
+    return url.href;
+  }
   async verifyEnrollment({ code, campaignId, idempotencyKey, purpose }) {
     if (![campaignId, idempotencyKey, purpose].every(v => typeof v === 'string' && v.trim()) ||
         typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code)) throw new Error('Missing verification intent');
