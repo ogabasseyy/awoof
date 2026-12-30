@@ -599,3 +599,25 @@ test('only the same funded network and student can cross merchant boundaries', a
     assert.equal((await s.ledger.inspect(b.id)).state, 'paid');
     assert.equal((await s.ledger.inspect(b.id)).commission, 200);
 });
+
+test('a concurrent terminal reversal takes precedence over an unavailable lookup', async (t) => {
+    const s = await setup(t);
+    const id = await s.ledger.commit(s.order);
+    await s.ledger.accept(s.pay);
+    await s.ledger.accept(s.fund);
+    s.advance();
+    await s.ledger.tick(s.rail);
+    const cases = await s.engine().recover({
+        ...s.rail,
+        async lookup() {
+            await s.ledger.reconcile(id, {
+                ...s.rail,
+                async lookup(i) {
+                    return { ...i, status: 'reversed' };
+                },
+            });
+            return undefined;
+        },
+    });
+    assert.deepEqual(cases, [{ id, amount: 0, state: 'review' }]);
+});
