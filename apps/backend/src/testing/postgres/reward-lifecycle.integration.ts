@@ -729,3 +729,19 @@ test('a newer refund snapshot fences the old sweep before reservation', async (t
     await worker.sweep(await readSnapshots(s.db, s.pool));
     assert.equal(s.sent.length, 0);
 });
+
+test('feed outage still reconciles reversals without another dispatch', async (t) => {
+    const { RewardWorker } = await import('../../services/rewards/worker.js');
+    const s = await setup(t);
+    const id = await s.ledger.commit(s.order);
+    await s.ledger.accept(s.pay);
+    await s.ledger.accept(s.fund);
+    s.advance();
+    await s.ledger.tick(s.rail);
+    const transfer = s.sent[0]!;
+    s.receipts.set(transfer.reference, { ...transfer, status: 'reversed' });
+    const worker = new RewardWorker(s.db, s.ledger, s.rail);
+    await assert.rejects(worker.sweep(async () => { throw Error('missing feed'); }), /missing feed/);
+    assert.notEqual((await s.ledger.inspect(id)).state, 'paid');
+    assert.equal(s.sent.length, 1);
+});

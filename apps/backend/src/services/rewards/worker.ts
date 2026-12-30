@@ -22,40 +22,46 @@ export class RewardWorker {
         try {
             held = (await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS ok', [key])).rows[0].ok;
             if (!held) throw Error('Sweep already running');
-            const feeds = typeof input === 'function' ? await input() : input;
-            const gates = await lock.query<{ merchant: string; connection: string; enabled: boolean }>(
-                'SELECT merchant,connection,enabled FROM reward_test_connections WHERE pool=$1', [key]);
-            if (!gates.rowCount) throw Error('Pool disabled');
-            const pending = new Map(gates.rows.map(g => [g.connection, g]));
-            for (const feed of feeds) {
-                const gate = pending.get(feed.connectionId);
-                if (!gate || gate.merchant !== feed.merchant) throw Error('Unexpected merchant feed');
-                pending.delete(feed.connectionId);
-                const check = async (raw: unknown) => {
-                    const e = evidence.parse(raw);
-                    if (e.connectionId !== feed.connectionId) throw Error('Wrong connection');
-                    const match = await lock.query(
-                        `SELECT 1 FROM reward_test_orders WHERE pool=$1 AND terms->>'merchant'=$2
-                            AND terms->>'connectionId'=$3 AND terms->>'attemptRef'=$4`,
-                        [key, feed.merchant, feed.connectionId, e.attemptRef],
-                    );
-                    if (!match.rowCount) throw Error('Unbound order');
-                    return e;
-                };
-                for (const raw of feed.events) {
-                    const event = await check(raw);
-                    if (event.type === 'settlement' && event.action === 'allocate') throw Error('Statement required');
-                    await this.ledger.accept(event);
+            let feeds: Feed[];
+            let review;
+            try {
+                feeds = typeof input === 'function' ? await input() : input;
+                const gates = await lock.query<{ merchant: string; connection: string; enabled: boolean }>(
+                    'SELECT merchant,connection,enabled FROM reward_test_connections WHERE pool=$1', [key]);
+                if (!gates.rowCount) throw Error('Pool disabled');
+                const pending = new Map(gates.rows.map(g => [g.connection, g]));
+                for (const feed of feeds) {
+                    const gate = pending.get(feed.connectionId);
+                    if (!gate || gate.merchant !== feed.merchant) throw Error('Unexpected merchant feed');
+                    pending.delete(feed.connectionId);
+                    const check = async (raw: unknown) => {
+                        const e = evidence.parse(raw);
+                        if (e.connectionId !== feed.connectionId) throw Error('Wrong connection');
+                        const match = await lock.query(
+                            `SELECT 1 FROM reward_test_orders WHERE pool=$1 AND terms->>'merchant'=$2
+                                AND terms->>'connectionId'=$3 AND terms->>'attemptRef'=$4`,
+                            [key, feed.merchant, feed.connectionId, e.attemptRef],
+                        );
+                        if (!match.rowCount) throw Error('Unbound order');
+                        return e;
+                    };
+                    for (const raw of feed.events) {
+                        const event = await check(raw);
+                        if (event.type === 'settlement' && event.action === 'allocate') throw Error('Statement required');
+                        await this.ledger.accept(event);
+                    }
+                    for (const batch of feed.statements) {
+                        if (!batch.lines.length || batch.lines.length > 1000) throw Error('Statement size');
+                        const lines = [];
+                        for (const line of batch.lines) lines.push(await check(line));
+                        await this.ledger.batch(batch.totalMinor, lines);
+                    }
                 }
-                for (const batch of feed.statements) {
-                    if (!batch.lines.length || batch.lines.length > 1000) throw Error('Statement size');
-                    const lines = [];
-                    for (const line of batch.lines) lines.push(await check(line));
-                    await this.ledger.batch(batch.totalMinor, lines);
-                }
+                if (pending.size) throw Error('Incomplete merchant feed');
+            } finally {
+                // Lookup only. A failed import must still settle outstanding instructions.
+                review = await this.ledger.recover(this.rail);
             }
-            if (pending.size) throw Error('Incomplete merchant feed');
-            const review = await this.ledger.recover(this.rail);
             const unresolved = await this.ledger.tick(this.rail, signal, new Map(feeds.map(f => [f.connectionId, f.observed])));
             return { review, unresolved };
         } finally {
