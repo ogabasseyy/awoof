@@ -11,3 +11,15 @@ export async function runStageWorker(worker, controller, mode, load, report) {
   await report(result)
   return result
 }
+
+export function monitorStagePool(pool, report) {
+  pool.on('error', () => {
+    // pg removes the failed idle client. Leave the worker running for the next sweep.
+    console.error('Reward stage lost an idle database connection')
+    try {
+      report({ failed: true, review: 0, unresolved: 0 })
+    } catch {
+      console.error('Reward stage health write failed')
+    }
+  })
+}

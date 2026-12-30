@@ -97,6 +97,14 @@ SET search_path TO pg_temp`)
         ],
       }),
     })
+    const readFeed = async () => {
+      const { rows } = await db.query('SELECT payload FROM public.stage_feed WHERE connection=$1', [merchant])
+      return rows[0].payload
+    }
+    const expectedEvents = [input.charge]
+    const checkEvents = (feed) => {
+      assert.deepEqual(feed.events.filter((event) => event.paymentRef === paymentRef), expectedEvents)
+    }
     if (merchant === 'qa-electronics') {
       const adjustment = {
         type: 'adjustment',
@@ -115,10 +123,16 @@ SET search_path TO pg_temp`)
         occurredAt: now,
       }
       await importStage({ ...input, adjustments: [adjustment] })
+      expectedEvents.push(adjustment)
+      checkEvents(await readFeed())
       input.adjustments = [{ ...adjustment, status: 'failed', sourceVersion: 2, eventId: randomUUID() }]
     }
     const id = await importStage(input)
+    expectedEvents.push(...input.adjustments)
+    const stored = await readFeed()
+    checkEvents(stored)
     assert.equal(await importStage(input), id)
+    assert.deepEqual(await readFeed(), stored)
     console.log(merchant, id)
   }
 } finally {

@@ -1,4 +1,4 @@
-import { runStageWorker } from './reward-stage-run.mjs'
+import { monitorStagePool, runStageWorker } from './reward-stage-run.mjs'
 // Isolated single-host rehearsal. No network payout adapter exists in this process.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -23,6 +23,12 @@ async function main() {
     max: 4,
     connectionTimeoutMillis: 5000,
   })
+  const report = (summary) => {
+    const path = join(base, 'rewards', 'health.json')
+    writeFileSync(path + '.tmp', JSON.stringify({ ...summary, time: Date.now() }), { mode: 0o600 })
+    renameSync(path + '.tmp', path)
+  }
+  monitorStagePool(db, report)
   try {
     if ((await db.query('select current_database() as name')).rows[0].name !== database)
       throw Error('Wrong database')
@@ -67,11 +73,6 @@ async function main() {
       if (rows.rowCount !== 2) throw Error('Incomplete stage')
       for (const row of rows.rows) await saveSnapshot(db, pool, row.payload, Date.now())
       return readSnapshots(db, pool)
-    }
-    const report = async (summary) => {
-      const path = join(base, 'rewards', 'health.json')
-      writeFileSync(path + '.tmp', JSON.stringify({ ...summary, time: Date.now() }), { mode: 0o600 })
-      renameSync(path + '.tmp', path)
     }
     const controller = new AbortController()
     for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => controller.abort())

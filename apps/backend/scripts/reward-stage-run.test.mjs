@@ -26,3 +26,14 @@ test('continuous reporting failure is left to the worker retry loop', async () =
   }
   await runStageWorker(worker, controller, 'run', async () => [], async () => { throw Error('disk full') })
 })
+
+test('idle database errors publish failure and leave the pool available for recovery', async () => {
+  const { EventEmitter } = await import('node:events')
+  const { monitorStagePool } = await import('./reward-stage-run.mjs')
+  const pool = new EventEmitter()
+  const reports = []
+  monitorStagePool(pool, (summary) => reports.push(summary))
+  pool.emit('error', new Error('connection lost'))
+  pool.emit('error', new Error('second idle client'))
+  assert.deepEqual(reports, Array(2).fill({ failed: true, review: 0, unresolved: 0 }))
+})
