@@ -132,12 +132,14 @@ export class RewardLedger {
         }
         const cases = await this.db.query<{ id: string; amount: number; state: string }>(
             `
-          SELECT id, (projection->>'recovery')::float8 AS amount, projection->>'state' AS state
-          FROM reward_test_orders WHERE pool=$1 AND
+          SELECT id, (projection->>'recovery')::float8 AS amount,
+            CASE WHEN id=ANY($2::uuid[]) AND p.status IN ('processing','success')
+                 THEN 'unconfirmed' ELSE projection->>'state' END AS state
+          FROM reward_test_orders o LEFT JOIN reward_test_outbox p ON p.reward_id=o.id WHERE o.pool=$1 AND
           (projection->>'state' IN ('processing','review') OR id=ANY($2::uuid[])) ORDER BY id`,
             [rail.pool, [...unresolved]],
         );
-        return cases.rows.map((row) => (unresolved.has(row.id) ? { ...row, state: 'unconfirmed' } : row));
+        return cases.rows;
     }
 
     private async tx<T>(fn: (c: PoolClient) => Promise<T>) {

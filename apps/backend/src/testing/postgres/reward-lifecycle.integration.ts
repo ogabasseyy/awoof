@@ -564,3 +564,25 @@ test('a pre-release refund drops out and an uncertain pooled transfer is never r
     await s.engine().recover(s.rail);
     for (const key of [first.id, second.id]) assert.equal((await s.ledger.inspect(key)).state, 'paid');
 });
+
+test('a concurrent terminal reversal takes precedence over an unavailable lookup', async (t) => {
+    const s = await setup(t);
+    const id = await s.ledger.commit(s.order);
+    await s.ledger.accept(s.pay);
+    await s.ledger.accept(s.fund);
+    s.advance();
+    await s.ledger.tick(s.rail);
+    const cases = await s.engine().recover({
+        ...s.rail,
+        async lookup() {
+            await s.ledger.reconcile(id, {
+                ...s.rail,
+                async lookup(i) {
+                    return { ...i, status: 'reversed' };
+                },
+            });
+            return undefined;
+        },
+    });
+    assert.deepEqual(cases, [{ id, amount: 0, state: 'review' }]);
+});
