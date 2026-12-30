@@ -6,7 +6,7 @@ import styles from './guide.module.css';
 
 const groups = [
   ['Getting started', [
-    ['quickstart', 'Sample checkout'], ['downloads', 'Downloads and tests'],
+    ['verification-only', 'Verify without payments'], ['quickstart', 'Sample checkout'], ['downloads', 'Downloads and tests'],
     ['connected-test', 'Connect your server'], ['checkout-checks', 'Stop or retry'],
   ]],
   ['Integration', [
@@ -23,14 +23,16 @@ const groups = [
   ]],
 ] as const;
 
+const firstSection = groups[0][1][0][0];
+
 export function Contents() {
   const [open, setOpen] = useState(false);
-  const [current, setCurrent] = useState('quickstart');
+  const [current, setCurrent] = useState<string>(firstSection);
   useEffect(() => {
     const sections = groups.flatMap(([, links]) => links.map(([id]) => document.getElementById(id)));
     const update = () => {
       const active = sections.filter(el => el && el.getBoundingClientRect().top <= 130).pop();
-      setCurrent(active?.id ?? 'quickstart');
+      setCurrent(active?.id ?? firstSection);
     };
     update();
     window.addEventListener('scroll', update, { passive: true });

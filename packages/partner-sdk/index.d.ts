@@ -5,6 +5,8 @@ export interface TransactionReport { benefitAuthorizationId: string; paymentRefe
 export class AwoofApiError extends Error { status: number; body: unknown }
 export class AwoofPartnerClient {
   constructor(config: { apiOrigin: string; webOrigin: string; privateKey: string; fetch?: typeof fetch; allowLoopbackHttp?: boolean });
+  buildEnrollmentUrl(input: { vendorId: string; campaignId: string; state: string }): string;
+  verifyEnrollment(input: { code: string; campaignId: string; idempotencyKey: string; purpose: string }): Promise<MerchantReceipt & { assuranceMethod: 'enrollment' }>;
   createClaimSession(input: { productId: string; merchantCheckoutId: string; browserNonce: string; origin: string }): Promise<ClaimSession>;
   buildHostedClaimUrl(productId: string, claimSessionId: string): string;
   exchangeClaim(input: { code: string; merchantCheckoutId: string; browserNonce: string; idempotencyKey: string }): Promise<MerchantReceipt>;

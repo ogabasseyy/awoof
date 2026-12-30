@@ -103,3 +103,31 @@ test('published starter archive normalizes ownership, timestamps and gzip metada
     assert.equal(octal(136, 12), starterArchiveEpoch);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('the verification-only quickstart and starter agree on server configuration', () => {
+  const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  const guide = read('apps/web/src/app/developers/page.tsx');
+  assert.match(guide, /privateKey: process\.env\.AWOOF_PRIVATE_KEY\b/);
+  for (const path of ['packages/partner-sdk/README.md', 'examples/merchant-integration/README.md']) {
+    const text = read(path);
+    assert.match(text, /verifyEnrollment/);
+    assert.match(text, /AWOOF_PRIVATE_KEY/);
+  }
+});
+
+test('hosted enrollment documents the same callback and intent in both guides', () => {
+  for (const path of ['apps/web/src/app/developers/page.tsx', 'packages/partner-sdk/README.md']) {
+    const text = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+    for (const token of ['buildEnrollmentUrl', '/awoof/verification', 'student-discount', 'result=cancelled']) {
+      assert.ok(text.includes(token), token);
+    }
+  }
+});
+
+test('the published disclosure grant contains only grantId', () => {
+  const api = JSON.parse(readFileSync(new URL('../apps/web/public/developers/merchant-api.json', import.meta.url), 'utf8'));
+  const schema = api.paths['/api/verification/disclosures'].post.responses['201'].content['application/json'].schema;
+  const data = schema.allOf.find(part => part.properties?.data).properties.data;
+  assert.equal(data.additionalProperties, false);
+  assert.deepEqual(Object.keys(data.properties), ['grantId']);
+});

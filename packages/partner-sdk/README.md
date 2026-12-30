@@ -13,7 +13,54 @@ const awoof = new AwoofPartnerClient({
 
 Origins are bare HTTPS origins. HTTP is available only for explicitly allowed loopback simulation. Credentialed API requests never follow redirects and time out after 15 seconds; ambiguous timeouts are not automatically retried. `AwoofApiError` exposes the HTTP status and response body for controlled server-side reconciliation. Never log keys, assertion codes, nonce values or full callback URLs.
 
-The supported hosted flow:
+## Verification only for your own offer
+
+Use this path when your app funds and applies its own offer, including a delivery promotion, ticket or subscription. Obtain an approved student handoff, merchant ID, allowed origin, private key and institution coverage from Awoof first. There is no general self-service verification URL. The local product simulator below does not implement this handoff.
+
+1. On your server create a fresh attempt and persist it with the signed-in customer, cart or booking version, vendor ID, institution policy and short expiry. Require a same-browser secure session cookie on return. Use a random state per attempt and the exact purpose below.
+
+```js
+import { randomBytes, randomUUID } from 'node:crypto';
+const attempt = {
+  campaignId: randomBytes(16).toString('hex'),
+  state: randomBytes(32).toString('hex'),
+  idempotencyKey: randomUUID(),
+  purpose: 'student-discount'
+};
+const location = awoof.buildEnrollmentUrl({
+  vendorId: process.env.AWOOF_VENDOR_ID,
+  campaignId: attempt.campaignId, state: attempt.state
+});
+// Persist the attempt before redirecting the browser to location.
+```
+
+2. Awoof handles sign-in and consent. Serve a minimal callback at your registered HTTPS origin under /awoof/verification with no analytics or third-party scripts. Read the fragment once, remove it immediately and POST to your own server using your usual CSRF protection.
+
+```js
+const fields = new URLSearchParams(window.location.hash.slice(1));
+history.replaceState(null, '', '/awoof/verification');
+const response = await fetch('/student-discount/complete', {
+  method: 'POST', credentials: 'same-origin',
+  headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+  body: JSON.stringify({ state: fields.get('state'), code: fields.get('code'), result: fields.get('result') })
+});
+```
+
+Validate the state against the active session and stored attempt. Reject expired, missing, cross-account or mismatched attempts. Treat result=cancelled as a stop and invalidate that attempt. Otherwise require a code and no result. No browser value grants eligibility. Never log the fragment, state, code or callback body. A missing receipt can also mean cancellation or an outage. Never label the shopper ineligible on that basis.
+
+3. Exchange the single-use code on your server within two minutes. Keep it out of logs. Use the client configured above.
+
+```js
+const receipt = await awoof.verifyEnrollment({
+  code, campaignId: attempt.campaignId,
+  idempotencyKey: attempt.idempotencyKey, purpose: attempt.purpose
+});
+```
+
+4. Enforce your institution policy against institutionId. Atomically lock the attempt and cart, check the unchanged version and campaign limits for merchantSubject, and store a unique receiptId with the price change. For a 10% food offer, subtract Math.floor(eligibleFoodKobo / 10) from the total. With 500000 kobo of food and 60000 of delivery the resulting total is 510000. Your server controls the discount. No Awoof product, voucher, payment or transaction report is involved.
+5. On a timeout retry only the identical exchange. A committed retry returns the original receipt, so never use it for a new purchase. For a changed booking or renewal obtain fresh evidence. If verification fails, offer a new attempt or ask before proceeding at regular price. Distinguish an outage from an ineligible result.
+
+## Hosted product checkout
 
 1. Generate a random browser nonce on your server and set a host-only `Secure; HttpOnly; SameSite=Lax; Path=/` cookie. Persist a unique checkout, nonce hash, product, agreed price and stable exchange idempotency key. The reference omits `Secure` only in its explicitly synthetic loopback mode.
 2. `createClaimSession({ productId, merchantCheckoutId, browserNonce, origin })` sends the nonce's SHA-256 hex hash to `/api/merchant-verification/claim-sessions`. Persist the returned session and reuse the same checkout/nonce for an exact creation retry.

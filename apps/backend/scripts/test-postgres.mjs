@@ -136,6 +136,12 @@ try {
     if (mode.label === 'source' && !process.argv.includes('--benefit-browser')) {
         mode.testArgs.push(join(backendRoot, '../../examples/provider-sandbox/reward-postgres.mjs'));
     }
+    if (process.argv.includes('--enrollment-browser')) {
+        const target = mode.testArgs.find(arg => basename(arg) === 'merchant-assertion.integration.ts');
+        if (mode.label !== 'source' || process.argv.length !== 3 || !target) throw Error('Standalone enrollment browser suite required');
+        mode.testArgs = ['--test', target];
+        childEnvironment.AWOOF_TEST_ENROLLMENT_BROWSER = '1';
+    }
     if (process.argv.includes('--paystack-test-dispatch')) {
         if (mode.label !== 'source' || process.argv.length !== 3) throw new Error('Standalone sandbox only');
         mode.testArgs = ['--test', join(backendRoot, '../../examples/provider-sandbox/sandbox-dispatch.mjs')];

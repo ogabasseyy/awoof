@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test from 'node:test';
+import test, { after } from 'node:test';
+import express from 'express';
+import { once } from 'node:events';
+import { db } from '../../config/database.js';
+import { jwtService } from '../../services/auth/jwt.service.js';
+import { createMerchantVerificationRouter } from '../../routes/merchant-verification.routes.js';
+import { createVerificationRouter } from '../../routes/verification.routes.js';
+import { errorHandler } from '../../common/middleware/errorHandler.js';
 import { createTestPool, inTransaction } from './test-database.js';
 import { grantMerchantDisclosure, grantVerificationProcessing, withdrawConsent } from '../../services/verification/eligibility-consent.service.js';
 import { updateInstitutionPolicy } from '../../services/verification/eligibility-policy.service.js';
@@ -11,6 +18,8 @@ import { ENROLLMENT_SOURCE } from '../../services/verification/eligibility.types
 import { MERCHANT_DISCLOSURE_NOTICE_VERSION, VERIFICATION_NOTICE_VERSION } from '../../services/verification/verification-notices.js';
 import { rotateReportingKey } from '../../services/auth/reporting-key.service.js';
 import { issueMerchantAssertion, exchangeMerchantAssertion } from '../../services/verification/merchant-assertion.service.js';
+
+after(() => db.close());
 
 test('merchant assertion issuance rejects an email-only student without current enrollment evidence', async () => {
     const pool = createTestPool();
@@ -77,17 +86,75 @@ test('merchant assertion authority: exact bindings, single use, immutable retry 
         const studentEmail = (await client.query(`SELECT lower(btrim(email)) AS email FROM users WHERE id=$1`,[student])).rows[0].email as string;
         assert.equal((await inTransaction(client,()=>applyEnrollmentDecision(client,snapshot,{outcome:'verified',email:studentEmail,
             registrationNumber:'MERCHANT-1',validUntil:new Date(Date.now()+30*86_400_000),source:ENROLLMENT_SOURCE}))).eligible,true);
-        const vendor = (await client.query("INSERT INTO vendors (user_id,name,status) VALUES ($1,$2,'active') RETURNING id",[owner,label])).rows[0].id;
-        const origin = 'https://ogabassey.example';
-        await client.query("INSERT INTO widget_configs (vendor_id,allowed_domains,allowed_origins,api_key,status) VALUES ($1,ARRAY['ogabassey.example'],ARRAY[$2],$3,'active')",[vendor,origin,label]);
-        const disclosure = await inTransaction(client,()=>grantMerchantDisclosure(client,student,{
-            vendorId:vendor,origin,purpose:'student-discount',accepted:true,noticeVersion:MERCHANT_DISCLOSURE_NOTICE_VERSION,
-        }));
+        const browser = process.env.AWOOF_TEST_ENROLLMENT_BROWSER === '1';
+        const vendor = browser ? '7bd20031-373f-43ce-b6ba-d7bd19384d66' : randomUUID();
+        await client.query("INSERT INTO vendors (id,user_id,name,status) VALUES ($1,$2,$3,'active')",[vendor,owner,label]);
+        const origin = browser ? 'https://delivery.example' : 'https://ogabassey.example';
+        await client.query("INSERT INTO widget_configs (vendor_id,allowed_domains,allowed_origins,api_key,status) VALUES ($1,ARRAY[$2]::text[],ARRAY[$3]::text[],$4,'active')",[vendor,new URL(origin).hostname,origin,label]);
         const key = await rotateReportingKey(pool,owner);
+        const app = express();
+        app.use(express.json());
+        const password = randomUUID()+'!Qa9';
+        if (browser) {
+            const {passwordService} = await import('../../services/auth/password.service.js');
+            await client.query('UPDATE users SET password_hash=$2 WHERE id=$1',[student,await passwordService.hashPassword(password)]);
+            const {createAuthRouter} = await import('../../routes/auth.routes.js');
+            // This fixture has no Redis service or external school directory.
+            app.use('/api/auth',createAuthRouter(undefined, {
+                checkQuota: async () => undefined,
+                resolveLoginOptions: async () => ({password:true,providers:[],registration:true,recovery:false}),
+            }));
+        }
+        app.use('/api/verification', createVerificationRouter());
+        app.use('/api/merchant-verification', createMerchantVerificationRouter({pool}));
+        app.use(errorHandler);
+        const server = app.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        let disclosure: string;
+        try {
+            const address = server.address();
+            assert.ok(address && typeof address !== 'string');
+            const apiOrigin = 'http://127.0.0.1:' + address.port;
+            const token = jwtService.generateAccessToken({userId:student, email:studentEmail, role:'student'});
+            if (browser) {
+                const path = '../web/scripts/enrollment-browser.mjs';
+                const harness = await import(new URL(path,'file://' + process.cwd() + '/').href);
+                await harness.exercise({vendorId:vendor,studentEmail,password,apiOrigin,key,origin});
+            }
+            const post = async (path: string, body: object, bearer: string, status: number) => {
+                const response = await fetch(apiOrigin + path, {method:'POST', headers:{
+                    authorization: 'Bearer ' + bearer, 'content-type':'application/json',
+                }, body: JSON.stringify(body)});
+                assert.equal(response.status, status);
+                return (await response.json() as {data: Record<string,string>}).data;
+            };
+            const intent = {vendorId:vendor,origin,purpose:'student-discount'};
+            const grant = await post('/api/verification/disclosures', {...intent,accepted:true,
+                noticeVersion:MERCHANT_DISCLOSURE_NOTICE_VERSION,expectedUserId:student},token,201);
+            disclosure = grant.grantId!;
+            const campaignId = randomUUID();
+            const {code} = await post('/api/merchant-verification/assertions',
+                {...intent, campaignId, disclosureGrantId:disclosure},token,201);
+            const request = {code,campaignId,idempotencyKey:randomUUID()};
+            const receipt = await post('/api/merchant-verification/exchange',request,key,200);
+            assert.equal(receipt.assuranceMethod,'enrollment');
+            assert.equal(receipt.campaignId,campaignId);
+            assert.equal(receipt.purpose,intent.purpose);
+            assert.ok(!('benefitAuthorizationId' in receipt) && !('quote' in receipt));
+            assert.deepEqual(await post('/api/merchant-verification/exchange',request,key,200),receipt);
+            if (process.env.AWOOF_TEST_PARTNER_SDK === '1') {
+                const sdkPath = '../../packages/partner-sdk/index.js';
+                const { AwoofPartnerClient } = await import(new URL(sdkPath, 'file://' + process.cwd() + '/').href);
+                const sdk = new AwoofPartnerClient({apiOrigin,webOrigin:apiOrigin,privateKey:key,allowLoopbackHttp:true});
+                assert.deepEqual(await sdk.verifyEnrollment({...request,purpose:intent.purpose}),receipt);
+            }
+        } finally {
+            server.close();
+        }
         const input = {vendorId:vendor,origin,purpose:'student-discount',campaignId:'demo',disclosureGrantId:disclosure};
         await assert.rejects(issueMerchantAssertion(pool,student,{...input,origin:'https://ogabassey.example:444'}));
         const issued = await issueMerchantAssertion(pool,student,input);
-        const stored = (await client.query('SELECT code_hash FROM merchant_assertions WHERE vendor_id=$1',[vendor])).rows[0];
+        const stored = (await client.query("SELECT code_hash FROM merchant_assertions WHERE vendor_id=$1 AND campaign_id='demo'",[vendor])).rows[0];
         assert.notEqual(stored.code_hash,issued.code);
         await assert.rejects(exchangeMerchantAssertion(pool,key,{code:issued.code,campaignId:'wrong',idempotencyKey:'first'}),/Campaign/);
         await client.query('BEGIN');

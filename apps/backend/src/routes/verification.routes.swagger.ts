@@ -522,6 +522,7 @@
  *                   properties:
  *                     data:
  *                       type: object
+ *                       additionalProperties: false
  *                       required:
  *                         - grantId
  *                       properties:

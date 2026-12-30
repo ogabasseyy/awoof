@@ -479,6 +479,14 @@ test('post-login routing keeps enrollment continuation explicit', () => {
             '/student/verification',
         );
     }
+    const handoff = `/verify/student?vendorId=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb&campaignId=${'a'.repeat(32)}&state=${'b'.repeat(64)}`;
+    for (const studentStatus of ['pending', 'expired'] as const) {
+        const input = { studentAssurance: { ...pending, studentStatus }, assuranceStatus: 'available' as const, origin: ORIGIN };
+        assert.equal(ssoPostLoginDestination({ ...input, returnPath: handoff }), handoff);
+        for (const returnPath of ['https://other.example' + handoff, handoff + '&state=duplicate', '/verify/student-other', '/verify/student']) {
+            assert.equal(ssoPostLoginDestination({ ...input, returnPath }), '/student/verification');
+        }
+    }
     // Unavailable assurance stays signed in; benefits fail closed server-side.
     assert.equal(
         ssoPostLoginDestination({ studentAssurance: null, assuranceStatus: 'unavailable', returnPath: '/marketplace', origin: ORIGIN }),
