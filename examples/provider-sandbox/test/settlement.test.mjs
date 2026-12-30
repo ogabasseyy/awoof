@@ -115,6 +115,9 @@ test('threshold checkout binds the test charge to its order and excludes fees', 
   assert.equal(await provider.verifyCheckout(order), 1219)
   await assert.rejects(provider.verifyCheckout({ ...order, merchant: 'qa-travel' }))
   const travel = { ...order, merchant: 'qa-travel' }
+  await assert.rejects(provider.verifyCheckout(travel, 'qa-travel'), /Unverified sandbox evidence/)
+  change = { metadata: { ...data.metadata, merchant: 'qa-electronics' } }
+  await assert.rejects(provider.verifyCheckout(travel, 'qa-travel'), /Unverified sandbox evidence/)
   change = { metadata: { ...data.metadata, merchant: 'qa-travel' } }
   await assert.rejects(provider.verifyCheckout(travel))
   await assert.rejects(provider.verifyCheckout(travel, 'qa-electronics'))
